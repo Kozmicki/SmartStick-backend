@@ -1,0 +1,25 @@
+{
+  "name": "smartstick-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Temelji poslužitelja za sustav SmartStick",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "create-admin": "node scripts/create-admin.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cookie": "^0.7.2",
+    "dotenv": "^16.6.1",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.2.1",
+    "helmet": "^8.1.0",
+    "mongoose": "^9.13.7"
+  }
+}

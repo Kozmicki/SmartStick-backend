@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administracija | SmartStick</title>
+  <link rel="stylesheet" href="/admin/assets/admin.css">
+  <script src="/admin/assets/admin.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">S</span><span>SmartStick<small>Administracija</small></span></div>
+      <nav class="navigation" aria-label="Glavna navigacija">
+        <p class="nav-caption">PREGLED</p>
+        <a href="#dashboard" data-section="dashboard"><span aria-hidden="true">▦</span>Nadzorna ploča</a>
+        <p class="nav-caption">UPRAVLJANJE</p>
+        <a href="#users" data-section="users"><span aria-hidden="true">♙</span>Korisnici</a>
+        <a href="#persons" data-section="persons"><span aria-hidden="true">♧</span>Osobe</a>
+        <a href="#devices" data-section="devices"><span aria-hidden="true">◇</span>Uređaji</a>
+        <a href="#connections" data-section="connections"><span aria-hidden="true">⇄</span>Povezivanja i ovlasti</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="account"><span class="avatar" aria-hidden="true">A</span><span><strong id="account-name">Administrator</strong><small>Administratorski račun</small></span></div>
+        <button id="logout" type="button" class="button ghost full">Odjavi se</button>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><span>SmartStick / <strong id="breadcrumb">Nadzorna ploča</strong></span><span class="topbar-badge">Administracija</span></header>
+      <div class="content">
+        <div id="message" class="notice" role="status" hidden></div>
+        <section id="dashboard" class="view">
+          <div class="page-heading"><div><p class="eyebrow">PREGLED SUSTAVA</p><h1>Nadzorna ploča</h1><p class="muted">Pregled korisnika, osoba i povezanih uređaja.</p></div><button class="button secondary" type="button" data-refresh="dashboard">Osvježi pregled</button></div>
+          <div class="stats">
+            <article class="stat"><span>Korisnici</span><strong id="stat-users">–</strong><small>Ukupno računa</small></article>
+            <article class="stat"><span>Osobe</span><strong id="stat-persons">–</strong><small>Aktivne osobe</small></article>
+            <article class="stat"><span>Uređaji</span><strong id="stat-devices">–</strong><small>Ukupno uređaja</small></article>
+            <article class="stat"><span>Na mreži</span><strong id="stat-online">–</strong><small>Aktivni uređaji</small></article>
+            <article class="stat"><span>Izvan mreže</span><strong id="stat-offline">–</strong><small>Aktivni uređaji</small></article>
+          </div>
+          <div class="dashboard-grid">
+            <article class="panel"><div class="panel-heading"><div><h2>Brzi pristup</h2><p class="muted">Upravljajte ključnim dijelovima sustava.</p></div></div><div class="quick-links"><a href="#users">Korisnički računi <span>→</span></a><a href="#devices">SmartStick uređaji <span>→</span></a><a href="#connections">Povezivanja i ovlasti <span>→</span></a></div></article>
+            <article class="panel"><div class="panel-heading"><div><h2>Aktivnosti i upozorenja</h2><p class="muted">Praćenje događaja u sustavu.</p></div></div><div class="empty"><span aria-hidden="true">◌</span><p>Prikaz aktivnosti i upozorenja bit će dostupan u sljedećim fazama.</p></div></article>
+          </div>
+          <p class="safety-note">SmartStick je u razvoju i nije namijenjen upotrebi u situacijama o kojima ovisi sigurnost osobe.</p>
+        </section>
+        <section id="users" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">UPRAVLJANJE</p><h1>Korisnici</h1><p class="muted">Dodajte skrbnike i upravljajte njihovim računima.</p></div><button class="button primary" type="button" data-action="create-user">+ Dodaj korisnika</button></div>
+          <article class="panel"><div class="table-wrap"><table><thead><tr><th>Ime i prezime</th><th>E-adresa</th><th>Uloga</th><th>Status</th><th><span class="sr-only">Radnje</span></th></tr></thead><tbody id="users-body"></tbody></table></div><div class="pagination" id="users-pagination"></div></article>
+        </section>
+        <section id="persons" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">UPRAVLJANJE</p><h1>Osobe</h1><p class="muted">Evidencija osoba koje koriste SmartStick.</p></div><button class="button primary" type="button" data-action="create-person">+ Dodaj osobu</button></div>
+          <article class="panel"><div class="table-wrap"><table><thead><tr><th>Ime i prezime</th><th>Status</th><th>Datum dodavanja</th><th><span class="sr-only">Radnje</span></th></tr></thead><tbody id="persons-body"></tbody></table></div><div class="pagination" id="persons-pagination"></div></article>
+        </section>
+        <section id="devices" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">UPRAVLJANJE</p><h1>Uređaji</h1><p class="muted">Pregledajte i uredite SmartStick uređaje.</p></div><button class="button primary" type="button" data-action="create-device">+ Dodaj uređaj</button></div>
+          <article class="panel"><div class="table-wrap"><table><thead><tr><th>Uređaj</th><th>Serijski broj</th><th>Mreža</th><th>Status</th><th><span class="sr-only">Radnje</span></th></tr></thead><tbody id="devices-body"></tbody></table></div><div class="pagination" id="devices-pagination"></div></article>
+        </section>
+        <section id="connections" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">PRISTUP I PRIVATNOST</p><h1>Povezivanja i ovlasti</h1><p class="muted">Upravljajte uređajima, pristupom i evidentiranim privolama.</p></div></div>
+          <p class="safety-note">Pristup može proizlaziti iz ovlasti ili privole. Opoziv jedne ne opoziva automatski drugu.</p>
+          <article class="panel"><div class="panel-heading"><div><h2>Povezivanja uređaja</h2><p class="muted">Svaka osoba može imati jedan uređaj.</p></div><button class="button secondary" type="button" data-action="link-device">Poveži uređaj</button></div><div class="table-wrap"><table><thead><tr><th>Uređaj</th><th>Osoba</th><th><span class="sr-only">Radnje</span></th></tr></thead><tbody id="links-body"></tbody></table></div><div class="pagination" id="links-pagination"></div></article>
+          <article class="panel"><div class="panel-heading"><div><h2>Dodijeljene ovlasti</h2><p class="muted">Pregled aktivnih i opozvanih dodjela.</p></div><button class="button secondary" type="button" data-action="create-access">Dodijeli ovlast</button></div><div class="table-wrap"><table><thead><tr><th>Skrbnik</th><th>Osoba</th><th>Opseg</th><th>Status</th><th><span class="sr-only">Radnje</span></th></tr></thead><tbody id="access-body"></tbody></table></div><div class="pagination" id="access-pagination"></div></article>
+          <article class="panel"><div class="panel-heading"><div><h2>Evidentirane privole</h2><p class="muted">Administrator potvrđuje da je privola stvarno pribavljena.</p></div><button class="button secondary" type="button" data-action="create-consent">Evidentiraj privolu</button></div><div class="table-wrap"><table><thead><tr><th>Skrbnik</th><th>Osoba</th><th>Opseg</th><th>Status</th><th><span class="sr-only">Radnje</span></th></tr></thead><tbody id="consents-body"></tbody></table></div><div class="pagination" id="consents-pagination"></div></article>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <form id="dialog-form" class="dialog-content">
+      <div class="dialog-heading"><h2 id="dialog-title"></h2><button type="button" class="icon-button" data-action="close-dialog" aria-label="Zatvori">×</button></div>
+      <div id="dialog-fields" class="form-stack"></div>
+      <p id="dialog-error" class="notice error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="button secondary" data-action="close-dialog">Odustani</button><button type="submit" class="button primary" id="dialog-submit">Spremi</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

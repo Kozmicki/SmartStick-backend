@@ -1,0 +1,94 @@
+const express = require('express');
+const { createHash, randomBytes } = require('node:crypto');
+const Device = require('../models/device');
+const Person = require('../models/person');
+const { requireAuth, requireRole } = require('../middleware/auth');
+const { canReadPerson, permittedPersonIds } = require('../services/person-access');
+const { pageNumber, validId, validText } = require('../utils/inputs');
+
+const router = express.Router();
+router.use(requireAuth);
+
+function newDeviceToken() {
+  const token = randomBytes(32).toString('base64url');
+  return { token, tokenHash: createHash('sha256').update(token).digest('hex') };
+}
+
+router.get('/', async (req, res) => {
+  const page = pageNumber(req.query.page);
+  if (!page) return res.status(400).json({ poruka: 'Broj stranice mora biti od 1 do 9999.' });
+  let filter = {};
+  if (req.user.role !== 'admin') {
+    const ids = await permittedPersonIds(req.user._id, 'device:read');
+    const activePersonIds = await Person.distinct('_id', { _id: { $in: ids }, isActive: true });
+    filter = { assignedPersonId: { $in: activePersonIds }, isActive: true };
+  }
+  const devices = await Device.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 50).limit(51);
+  res.json({ devices: devices.slice(0, 50), page, hasMore: devices.length > 50 });
+});
+
+router.get('/:id', async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ poruka: 'Identifikator uređaja nije valjan.' });
+  const device = await Device.findById(req.params.id);
+  if (!device || (req.user.role !== 'admin' && (
+    !device.isActive || !device.assignedPersonId ||
+    !await canReadPerson(req.user, device.assignedPersonId, 'device:read')
+  ))) {
+    return res.status(404).json({ poruka: 'Uređaj nije pronađen.' });
+  }
+  res.json({ device });
+});
+
+router.post('/', requireRole('admin'), async (req, res) => {
+  const { deviceId, serialNumber, firmwareVersion } = req.body || {};
+  if (!validText(deviceId) || !validText(serialNumber) ||
+      (firmwareVersion !== undefined && !validText(firmwareVersion))) {
+    return res.status(400).json({ poruka: 'Unesite valjane podatke uređaja.' });
+  }
+  const { token, tokenHash } = newDeviceToken();
+  const device = await Device.create({ deviceId, serialNumber, firmwareVersion, tokenHash });
+  const result = device.toObject();
+  delete result.tokenHash;
+  res.status(201).json({ device: result, token });
+});
+
+router.patch('/:id', requireRole('admin'), async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ poruka: 'Identifikator uređaja nije valjan.' });
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.keys(body).length ||
+      Object.keys(body).some((key) => !['deviceId', 'serialNumber', 'firmwareVersion', 'isActive'].includes(key)) ||
+      (body.deviceId !== undefined && !validText(body.deviceId)) ||
+      (body.serialNumber !== undefined && !validText(body.serialNumber)) ||
+      (body.firmwareVersion !== undefined && !validText(body.firmwareVersion)) ||
+      (body.isActive !== undefined && typeof body.isActive !== 'boolean')) {
+    return res.status(400).json({ poruka: 'Unesite valjane podatke uređaja.' });
+  }
+  const device = await Device.findByIdAndUpdate(req.params.id, body, { returnDocument: 'after', runValidators: true });
+  if (!device) return res.status(404).json({ poruka: 'Uređaj nije pronađen.' });
+  res.json({ device });
+});
+
+router.put('/:id/person', requireRole('admin'), async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ poruka: 'Identifikator uređaja nije valjan.' });
+  const personId = req.body?.personId;
+  if (personId !== null && !validId(personId)) {
+    return res.status(400).json({ poruka: 'Odaberite valjanu osobu ili pošaljite null za odspajanje.' });
+  }
+  if (personId !== null && !await Person.exists({ _id: personId, isActive: true })) {
+    return res.status(404).json({ poruka: 'Aktivna osoba nije pronađena.' });
+  }
+  const update = personId === null ? { $unset: { assignedPersonId: 1 } } : { $set: { assignedPersonId: personId } };
+  const device = await Device.findOneAndUpdate({ _id: req.params.id, isActive: true }, update, { returnDocument: 'after', runValidators: true });
+  if (!device) return res.status(404).json({ poruka: 'Aktivni uređaj nije pronađen.' });
+  res.json({ device });
+});
+
+router.post('/:id/rotate-token', requireRole('admin'), async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ poruka: 'Identifikator uređaja nije valjan.' });
+  const { token, tokenHash } = newDeviceToken();
+  const device = await Device.findByIdAndUpdate(req.params.id, { tokenHash }, { returnDocument: 'after', runValidators: true });
+  if (!device) return res.status(404).json({ poruka: 'Uređaj nije pronađen.' });
+  res.json({ device, token });
+});
+
+module.exports = router;
