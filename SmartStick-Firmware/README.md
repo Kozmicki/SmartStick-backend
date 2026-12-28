@@ -1,16 +1,26 @@
 # SmartStick firmware
 
-Samostalni PlatformIO projekt za razvoj firmwarea na ESP32-WROOM-32. Projekt je odvojen od Node.js izvornog koda u direktoriju `SmartStick-Firmware/`; u Fazi 1 sadrži samo početni firmware i Serial Monitor dijagnostiku. GPS, Wi-Fi, backend, mikrofon i motori nisu implementirani niti se pretpostavlja da su fizički spojeni.
+Samostalni PlatformIO projekt za razvoj firmwarea na ESP32-WROOM-32. Projekt je odvojen od Node.js izvornog koda u direktoriju `SmartStick-Firmware/`. GPS, Wi-Fi, backend, mikrofon i motori još nisu implementirani niti se pretpostavlja da su fizički spojeni.
 
 ## Faza 1
 
-Faza 1 postavlja PlatformIO okruženje, osnovnu strukturu, logger i neblokirajući statusni ispis. Identitet uređaja, NVS, mrežna komunikacija, GPS simulacija, rute i upravljanje motorima pripadaju kasnijim fazama.
+Faza 1 postavlja PlatformIO okruženje, osnovnu strukturu, logger i neblokirajući statusni ispis. Mrežna komunikacija, GPS simulacija, rute i upravljanje motorima pripadaju kasnijim fazama.
+
+## Faza 2 – identitet uređaja
+
+`DeviceIdentity` generira `deviceId` i `serialNumber` pri prvom pokretanju te ih sprema zajedno u jedan NVS string zapis. Oba imaju točno 32 velika heksadecimalna znaka, počinju s tvorničkim Wi-Fi MAC prefiksom ESP32-WROOM-32, imaju slučajni sufiks i međusobno su različita. MAC prefiks osigurava jedinstvenost među pločicama čak i kada Wi-Fi i Bluetooth nisu uključeni; identifikatori nisu autentifikacijski tokeni.
+
+Pri pokretanju se spremljeni zapis i oba identifikatora validiraju. Ako su neispravni, uređaj generira i sprema novi par. Pri normalnom ponovnom pokretanju učitava se isti par. Identifikatori se ispisuju u Serial Monitoru; tajni token još nije postavljen niti se ispisuje.
+
+`resetForService()` je zasebna servisna metoda i ne poziva se pri pokretanju niti postoji naredba za resetiranje u Serial Monitoru. Firmware još nema servisnu autentikaciju; budući servisni postupak mora provjeriti administratorsko odobrenje prije poziva ove metode.
+
+Host test koristi lažnu NVS pohranu za provjeru formata, različitosti, ponovnog učitavanja nakon rekonstrukcije objekta, oporavka od oštećenog zapisa i pogreške pri spremanju. To nije fizički test prekida napajanja; stvarno NVS testiranje na pločici još nije provedeno.
 
 GPIO vrijednosti u `include/pins.h` su `-1`, što znači da pinovi nisu odabrani. Ne spajati periferiju dok se ne potvrde moduli, ožičenje i ograničenja pločice.
 
 ## Struktura
 
-Datoteke koje postoje nakon Faze 1:
+Struktura trenutačne verzije:
 
 ```text
 SmartStick-Firmware/
@@ -21,6 +31,9 @@ SmartStick-Firmware/
 │   ├── config.h
 │   └── pins.h
 └── src/
+    ├── identity/
+    │   ├── DeviceIdentity.cpp
+    │   └── DeviceIdentity.h
     ├── main.cpp
     └── utils/
         ├── Logger.cpp
@@ -43,6 +56,8 @@ src/
 └── utils/
 ```
 
+Host test identiteta nalazi se u `test/host/`, a lažne ESP32/NVS API-je koristi samo testni build.
+
 ## Ploča i PlatformIO
 
 Konfiguracija koristi PlatformIO ploču `esp32dev` i Arduino framework. PlatformIO je prepoznaje kao generičku ploču Espressif ESP32 Dev Module (ESP32, 240 MHz, 4 MB flash, 320 KB RAM); to je klasični ESP32 cilj za razvojne pločice s modulom ESP32-WROOM-32, a ne ESP32-S3 ili ESP32-C3.
@@ -54,7 +69,7 @@ Konfiguracija koristi PlatformIO ploču `esp32dev` i Arduino framework. Platform
 - `framework = arduino`
 - Serial Monitor na 115200 baud
 
-Faza 1 nema vanjskih biblioteka. Koristi samo Arduino framework koji PlatformIO preuzima za odabranu platformu. ArduinoJson, TinyGPSPlus i druge biblioteke dodavat će se tek u fazama koje ih koriste.
+Firmware ne dodaje vanjske biblioteke. Faza 2 koristi ugrađene Arduino-ESP32 `Preferences` (NVS), `esp_read_mac` i `esp_fill_random`. ArduinoJson, TinyGPSPlus i druge biblioteke dodavat će se tek u fazama koje ih koriste.
 
 ## Instalacija i testiranje
 
@@ -76,9 +91,21 @@ Za otvaranje Serial Monitora:
 pio device monitor -b 115200
 ```
 
-Faza 1 provjerava kompajliranje. Prijenos na pločicu nije potreban za izgradnju i treba ga pokušati samo kada je ESP32-WROOM-32 fizički spojen te je odabran ispravan serijski priključak.
+`pio run -e esp32dev` provjerava kompajliranje firmwarea. Prijenos na pločicu nije potreban za izgradnju i treba ga pokušati samo kada je ESP32-WROOM-32 fizički spojen te je odabran ispravan serijski priključak.
 
-Pri pokretanju Serial Monitor prikazuje `SMARTSTICK DEVICE STARTING`, verziju firmwarea i status modula. Svakih pet sekundi ispisuje se status osnovnog firmwarea. Poruke loggera imaju razine `ERROR`, `WARNING`, `INFO` i `DEBUG`; zadana razina je `INFO`, pa se DEBUG poruke ne ispisuju.
+Host test Faze 2 pokreće se iz direktorija `SmartStick-Firmware/`:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror \
+  -I test/host/stubs -I src/identity \
+  src/identity/DeviceIdentity.cpp test/host/test_device_identity.cpp \
+  -o /tmp/smartstick_device_identity_test
+/tmp/smartstick_device_identity_test
+```
+
+Kompajliranje firmwarea i host testiranje ne zamjenjuju provjeru stvarnog NVS-a nakon prekida napajanja. Za to je potrebno spojiti ESP32 i usporediti oba ispisana identifikatora prije i nakon ponovnog pokretanja.
+
+Pri pokretanju Serial Monitor prikazuje poruku o pokretanju, verziju firmwarea, ID-jeve i status modula na hrvatskom jeziku. Svakih pet sekundi ispisuje se status dostupnosti identiteta. Poruke loggera imaju razine `GREŠKA`, `UPOZORENJE`, `INFO` i `OTKLANJANJE_POGREŠAKA`; zadana razina je `INFO`, pa se poruke za otklanjanje pogrešaka ne ispisuju.
 
 ## Mrežna arhitektura i Bluetooth
 
@@ -91,3 +118,4 @@ Bluetooth Serial/SPP nije isto što i Bluetooth PAN/BNEP i sam po sebi ne daje p
 - [PlatformIO: Espressif ESP32 Dev Module](https://docs.piolabs.com/hardware/boards/espressif32/esp32dev)
 - [PlatformIO: Espressif 32 platforma](https://docs.platformio.org/en/latest/platforms/espressif32.html)
 - [Espressif ESP-IDF: Bluetooth PAN API za ESP32](https://docs.espressif.com/projects/esp-idf/en/release-v6.2/esp32/api-reference/bluetooth/esp_pan.html)
+- [Arduino-ESP32: Preferences i NVS](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)

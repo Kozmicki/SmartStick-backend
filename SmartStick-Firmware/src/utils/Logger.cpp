@@ -9,15 +9,15 @@ smartstick::logging::LogLevel minimumLevel = smartstick::logging::LogLevel::Info
 const char* levelName(smartstick::logging::LogLevel level) {
   switch (level) {
     case smartstick::logging::LogLevel::Error:
-      return "ERROR";
+      return "GREŠKA";
     case smartstick::logging::LogLevel::Warning:
-      return "WARNING";
+      return "UPOZORENJE";
     case smartstick::logging::LogLevel::Info:
       return "INFO";
     case smartstick::logging::LogLevel::Debug:
-      return "DEBUG";
+      return "OTKLANJANJE_POGREŠAKA";
     default:
-      return "UNKNOWN";
+      return "NEPOZNATA_RAZINA";
   }
 }
 
