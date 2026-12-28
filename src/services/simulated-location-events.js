@@ -1,4 +1,4 @@
-const { checkNavigationArrivals } = require('./navigation-arrivals');
+const { checkNavigationArrivals, checkNavigationDepartures } = require('./navigation-arrivals');
 
 function watchSimulatedLocations(Location, realtime, logger = console) {
   const stream = Location.watch([{
@@ -14,8 +14,9 @@ function watchSimulatedLocations(Location, realtime, logger = console) {
     const { latitude, longitude, accuracy, speed, heading, timestamp, source } = location;
     realtime.publishLocation(location.personId, { latitude, longitude, accuracy, speed, heading, timestamp, source })
       .catch(() => logger.error(JSON.stringify({ razina: 'pogreška', događaj: 'simulirana_lokacija_nije_objavljena' })));
-    checkNavigationArrivals(location, realtime)
-      .catch(() => logger.error(JSON.stringify({ razina: 'pogreška', događaj: 'dolazak_simulirane_lokacije_nije_obrađen' })));
+    checkNavigationDepartures(location, realtime)
+      .then(() => checkNavigationArrivals(location, realtime))
+      .catch(() => logger.error(JSON.stringify({ razina: 'pogreška', događaj: 'navigacijski_događaj_simulirane_lokacije_nije_obrađen' })));
   });
 
   stream.on('error', () => {

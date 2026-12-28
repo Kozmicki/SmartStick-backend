@@ -2,6 +2,8 @@ const Notification = require('../models/notification');
 const { NavigationSession, RETENTION_MS } = require('../models/navigation-session');
 
 const ARRIVAL_RADIUS_METERS = 50;
+const DEPARTURE_DISTANCE_METERS = 20;
+const ROUTE_CORRIDOR_METERS = 40;
 const EARTH_RADIUS_METERS = 6371000;
 
 function distanceMeters(from, to) {
@@ -12,6 +14,81 @@ function distanceMeters(from, to) {
   const haversine = Math.sin(latitudeDifference / 2) ** 2 +
     Math.cos(fromLatitude) * Math.cos(toLatitude) * Math.sin(longitudeDifference / 2) ** 2;
   return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+}
+
+function distanceToSegmentMeters(point, from, to) {
+  const latitudeScale = 111320;
+  const longitudeScale = latitudeScale * Math.cos(point.latitude * Math.PI / 180);
+  const fromX = (from.longitude - point.longitude) * longitudeScale;
+  const fromY = (from.latitude - point.latitude) * latitudeScale;
+  const segmentX = (to.longitude - from.longitude) * longitudeScale;
+  const segmentY = (to.latitude - from.latitude) * latitudeScale;
+  const segmentLengthSquared = segmentX ** 2 + segmentY ** 2;
+  const fraction = segmentLengthSquared
+    ? Math.max(0, Math.min(1, -(fromX * segmentX + fromY * segmentY) / segmentLengthSquared))
+    : 0;
+  return Math.hypot(fromX + fraction * segmentX, fromY + fraction * segmentY);
+}
+
+async function checkNavigationDepartures(location, realtime) {
+  if (!location?.personId || !location.deviceId ||
+      !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude)) {
+    throw new Error('Zapis lokacije nije valjan za provjeru polaska.');
+  }
+
+  const now = new Date();
+  const sessions = await NavigationSession.find({
+    personId: location.personId,
+    status: 'planned',
+    expiresAt: { $gt: now },
+    'origin.timestamp': { $lte: location.timestamp },
+    'route.points.1': { $exists: true }
+  }).select('_id userId personId origin destination route.points');
+
+  let departureCount = 0;
+  for (const session of sessions) {
+    if (distanceMeters(session.origin.point, location) < DEPARTURE_DISTANCE_METERS) continue;
+
+    const routePoints = [session.origin.point, ...session.route.points, session.destination.point];
+    let onRoute = false;
+    for (let index = 1; index < routePoints.length; index++) {
+      if (distanceToSegmentMeters(location, routePoints[index - 1], routePoints[index]) <= ROUTE_CORRIDOR_METERS) {
+        onRoute = true;
+        break;
+      }
+    }
+    if (!onRoute) continue;
+
+    const sourceEventId = `navigation-departure:${session._id}`;
+    if (await Notification.exists({ userId: session.userId, deviceId: location.deviceId, sourceEventId })) continue;
+    let notification;
+    try {
+      notification = await Notification.create({
+        userId: session.userId,
+        personId: session.personId,
+        deviceId: location.deviceId,
+        sourceEventId,
+        type: 'navigation_departure',
+        title: 'Uređaj je krenuo prema odredištu',
+        message: `${session.destination.label}.`
+      });
+    } catch (error) {
+      if (error.code === 11000) continue;
+      throw error;
+    }
+
+    departureCount++;
+    await realtime?.publishAlert(session.userId, session.personId, {
+      _id: notification._id,
+      type: notification.type,
+      title: notification.title,
+      message: notification.message,
+      isRead: notification.isRead,
+      createdAt: notification.createdAt
+    });
+  }
+
+  return departureCount;
 }
 
 async function checkNavigationArrivals(location, realtime) {
@@ -87,4 +164,10 @@ async function checkNavigationArrivals(location, realtime) {
   return completedCount;
 }
 
-module.exports = { ARRIVAL_RADIUS_METERS, checkNavigationArrivals };
+module.exports = {
+  ARRIVAL_RADIUS_METERS,
+  DEPARTURE_DISTANCE_METERS,
+  ROUTE_CORRIDOR_METERS,
+  checkNavigationArrivals,
+  checkNavigationDepartures
+};

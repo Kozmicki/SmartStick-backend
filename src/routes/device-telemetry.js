@@ -7,7 +7,7 @@ const User = require('../models/user');
 const UserPersonAccess = require('../models/user-person-access');
 const Consent = require('../models/consent');
 const { validPoint } = require('../services/navigation-providers');
-const { checkNavigationArrivals } = require('../services/navigation-arrivals');
+const { checkNavigationArrivals, checkNavigationDepartures } = require('../services/navigation-arrivals');
 const { requireDeviceAuth } = require('../middleware/device-auth');
 
 const allowedFields = new Set(['location', 'batteryLevel', 'sensors', 'alerts']);
@@ -143,6 +143,7 @@ function createDeviceTelemetryRouter(realtime) {
         timestamp: location.timestamp,
         source: location.source
       });
+      await checkNavigationDepartures(location, realtime);
       await checkNavigationArrivals(location, realtime);
     }
 

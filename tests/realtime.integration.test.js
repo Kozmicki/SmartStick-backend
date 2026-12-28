@@ -228,6 +228,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(alertUpdate.notification.type, 'sos');
     assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:test-event-1` }), 1);
 
+    const deviceDeparturePoint = { latitude: 43.0534, longitude: 17.4332 };
     const deviceArrivalDestination = { latitude: 43.054, longitude: 17.4332 };
     const deviceArrivalSession = await NavigationSession.create({
       userId: user.id,
@@ -236,7 +237,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       destination: { point: deviceArrivalDestination, label: 'Odredište za provjeru dolaska' },
       status: 'planned',
       route: {
-        points: [payload.location, deviceArrivalDestination],
+        points: [payload.location, deviceDeparturePoint, deviceArrivalDestination],
         distanceMeters: 100,
         durationSeconds: 60,
         calculatedAt: new Date()
@@ -246,6 +247,24 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(outsideArrivalRadius.status, 200);
     assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'planned');
     assert.equal(await Notification.countDocuments({ userId: user.id, type: 'navigation_arrival' }), 0);
+    assert.equal(await Notification.countDocuments({ userId: user.id, type: 'navigation_departure' }), 0);
+
+    const departureAlertEvent = nextEvent(caregiver, 'alert:new');
+    const departed = await request('/api/device/telemetry', 'POST', deviceToken, { location: deviceDeparturePoint });
+    assert.equal(departed.status, 200);
+    const departureAlert = await departureAlertEvent;
+    assert.equal(departureAlert.notification.type, 'navigation_departure');
+    assert.equal(departureAlert.notification.title, 'Uređaj je krenuo prema odredištu');
+    assert.equal(departureAlert.notification.message, 'Odredište za provjeru dolaska.');
+    assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'planned');
+    assert.equal(await Notification.countDocuments({
+      userId: user.id, deviceId: device._id, sourceEventId: `navigation-departure:${deviceArrivalSession._id}`
+    }), 1);
+    const duplicateDeparture = await request('/api/device/telemetry', 'POST', deviceToken, { location: deviceDeparturePoint });
+    assert.equal(duplicateDeparture.status, 200);
+    assert.equal(await Notification.countDocuments({
+      userId: user.id, deviceId: device._id, sourceEventId: `navigation-departure:${deviceArrivalSession._id}`
+    }), 1);
 
     const arrivalAlertEvent = nextEvent(caregiver, 'alert:new');
     const arrivalLocationEvent = nextEvent(caregiver, 'location:update');
@@ -305,6 +324,39 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(simulatedUpdate.location.latitude, simulatedDestination.latitude);
     assert.equal(simulatedArrival.notification.type, 'navigation_arrival');
     assert.equal((await NavigationSession.findById(simulatedArrivalSession._id)).status, 'finished');
+
+    const simulatedDepartureOrigin = { latitude: 43.052, longitude: 17.431 };
+    const simulatedDeparturePoint = { latitude: 43.0523, longitude: 17.43115 };
+    const simulatedDepartureDestination = { latitude: 43.054, longitude: 17.432 };
+    const simulatedDepartureSession = await NavigationSession.create({
+      userId: user.id,
+      personId: person._id,
+      origin: { point: simulatedDepartureOrigin, timestamp: new Date(), source: 'simulation' },
+      destination: { point: simulatedDepartureDestination, label: 'Simulirano odredište polaska' },
+      status: 'planned',
+      route: {
+        points: [simulatedDepartureOrigin, simulatedDepartureDestination],
+        distanceMeters: 250,
+        durationSeconds: 150,
+        calculatedAt: new Date()
+      }
+    });
+    const simulatedDepartureAlertEvent = nextEvent(caregiver, 'alert:new');
+    changeStream.emit('change', {
+      operationType: 'insert',
+      fullDocument: {
+        deviceId: device._id,
+        personId: person._id,
+        latitude: simulatedDeparturePoint.latitude,
+        longitude: simulatedDeparturePoint.longitude,
+        timestamp: new Date(),
+        source: 'simulation'
+      }
+    });
+    const simulatedDepartureAlert = await simulatedDepartureAlertEvent;
+    assert.equal(simulatedDepartureAlert.notification.type, 'navigation_departure');
+    assert.equal(simulatedDepartureAlert.notification.message, 'Simulirano odredište polaska.');
+    assert.equal((await NavigationSession.findById(simulatedDepartureSession._id)).status, 'planned');
     await simulatedWatcher.close();
 
     const duplicate = await request('/api/device/telemetry', 'POST', deviceToken, {
