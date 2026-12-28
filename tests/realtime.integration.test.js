@@ -1,0 +1,222 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createHash, randomBytes } = require('node:crypto');
+const { createServer } = require('node:http');
+const mongoose = require('mongoose');
+const { io: createSocket } = require('socket.io-client');
+const { createApp } = require('../src/app');
+const { createInitialAdmin } = require('../src/services/bootstrap-admin');
+const { createRealtime, DEVICE_OFFLINE_AFTER_MS } = require('../src/services/realtime');
+const User = require('../src/models/user');
+const Session = require('../src/models/session');
+const Person = require('../src/models/person');
+const Device = require('../src/models/device');
+const UserPersonAccess = require('../src/models/user-person-access');
+const Consent = require('../src/models/consent');
+const Location = require('../src/models/location');
+const Notification = require('../src/models/notification');
+const SensorReading = require('../src/models/sensor-reading');
+const { NavigationSession } = require('../src/models/navigation-session');
+
+async function connectedSocket(url, token, headers = {}) {
+  const socket = createSocket(url, {
+    autoConnect: false,
+    forceNew: true,
+    reconnection: false,
+    timeout: 5000,
+    transports: ['websocket'],
+    extraHeaders: { Cookie: `smartstick_user_session=${token}`, ...headers }
+  });
+  await new Promise((resolve, reject) => {
+    socket.once('connect', resolve);
+    socket.once('connect_error', reject);
+    socket.connect();
+  });
+  return socket;
+}
+
+function nextEvent(socket, event, timeout = 5000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.off(event, onEvent);
+      reject(new Error(`Isteklo je čekanje događaja ${event}.`));
+    }, timeout);
+    function onEvent(data) {
+      clearTimeout(timer);
+      resolve(data);
+    }
+    socket.once(event, onEvent);
+  });
+}
+
+test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
+  skip: !process.env.TEST_MONGODB_URI && 'Za integracijski test postavite TEST_MONGODB_URI'
+}, async () => {
+  const databaseName = `smartstick_realtime_${randomBytes(12).toString('hex')}`;
+  let server;
+  let realtime;
+  let connected = false;
+  const sockets = [];
+  try {
+    await mongoose.connect(process.env.TEST_MONGODB_URI, {
+      dbName: databaseName,
+      serverSelectionTimeoutMS: 5000
+    });
+    connected = true;
+    await Promise.all([
+      User, Session, Person, Device, UserPersonAccess, Consent, Location,
+      Notification, SensorReading, NavigationSession
+    ].map((model) => model.createIndexes()));
+    await createInitialAdmin({
+      name: 'Ana', surname: 'Ivić', email: 'admin@example.com', password: 'sigurnalozinka123'
+    });
+    const admin = await User.findOne({ email: 'admin@example.com' });
+
+    server = createServer();
+    realtime = createRealtime();
+    server.on('request', createApp({ realtime }));
+    realtime.attach(server);
+    await new Promise((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1');
+    });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const request = (path, method, token, body) => fetch(`${base}${path}`, {
+      method,
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' })
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    });
+    const login = async (email, password) => {
+      const response = await request('/api/auth/login', 'POST', null, { email, password });
+      assert.equal(response.status, 200);
+      return (await response.json()).token;
+    };
+    const adminToken = await login('admin@example.com', 'sigurnalozinka123');
+    const createdUser = await request('/api/users', 'POST', adminToken, {
+      name: 'Ivo', surname: 'Ivić', email: 'skrbnik@example.com', password: 'drugalozinka123'
+    });
+    assert.equal(createdUser.status, 201);
+    const user = (await createdUser.json()).user;
+    const userToken = await login('skrbnik@example.com', 'drugalozinka123');
+    const outsiderResponse = await request('/api/users', 'POST', adminToken, {
+      name: 'Drugi', surname: 'Korisnik', email: 'drugi@example.com', password: 'trecalozinka123'
+    });
+    assert.equal(outsiderResponse.status, 201);
+    const outsiderToken = await login('drugi@example.com', 'trecalozinka123');
+
+    const person = await Person.create({ name: 'Marko', surname: 'Marić' });
+    const deviceToken = randomBytes(32).toString('base64url');
+    const device = await Device.create({
+      deviceId: 'realtime-test',
+      serialNumber: 'realtime-test',
+      tokenHash: createHash('sha256').update(deviceToken).digest('hex'),
+      assignedPersonId: person._id
+    });
+    await UserPersonAccess.create({
+      userId: user.id,
+      personId: person._id,
+      permissions: ['person:read', 'device:read', 'location:read', 'sensor:read'],
+      grantedBy: admin.id
+    });
+    await Consent.create({
+      userId: user.id,
+      personId: person._id,
+      permissions: ['notification:read'],
+      grantedBy: admin.id,
+      attested: true,
+      notice: 'Privola za obavijesti o SOS događajima.',
+      evidenceReference: 'test-privola',
+      consentedAt: new Date()
+    });
+
+    const caregiver = await connectedSocket(base, userToken);
+    sockets.push(caregiver);
+    const noAccess = await connectedSocket(base, outsiderToken);
+    sockets.push(noAccess);
+    const personId = String(person._id);
+    const joined = await noAccess.timeout(3000).emitWithAck('person:subscribe', {
+      personId, channels: ['location', 'device', 'sensor']
+    });
+    assert.deepEqual(joined, { ok: true, subscribed: [] });
+    const subscribed = await caregiver.timeout(3000).emitWithAck('person:subscribe', {
+      personId, channels: ['location', 'device', 'sensor']
+    });
+    assert.deepEqual(subscribed, { ok: true, subscribed: ['location', 'device', 'sensor'] });
+
+    const payload = {
+      location: { latitude: 43.05315, longitude: 17.4332, accuracy: 8 },
+      batteryLevel: 82,
+      sensors: [{ type: 'heart_rate', value: 76, unit: 'bpm' }],
+      alerts: [{ type: 'sos', eventId: 'test-event-1' }]
+    };
+    const locationEvent = nextEvent(caregiver, 'location:update');
+    const deviceEvent = nextEvent(caregiver, 'device:update');
+    const sensorEvent = nextEvent(caregiver, 'sensor:update');
+    const alertEvent = nextEvent(caregiver, 'alert:new');
+    const telemetry = await request('/api/device/telemetry', 'POST', deviceToken, payload);
+    assert.equal(telemetry.status, 200);
+    assert.deepEqual(await telemetry.json(), {
+      received: true, locationReceived: true, sensorReadingsReceived: 1, alertsReceived: 1
+    });
+    const [locationUpdate, deviceUpdate, sensorUpdate, alertUpdate] = await Promise.all([
+      locationEvent, deviceEvent, sensorEvent, alertEvent
+    ]);
+    assert.equal(locationUpdate.location.source, 'device');
+    assert.equal(deviceUpdate.status, 'online');
+    assert.equal(deviceUpdate.batteryLevel, 82);
+    assert.deepEqual(sensorUpdate.sensors.map(({ type, value, unit }) => ({ type, value, unit })), [
+      { type: 'heart_rate', value: 76, unit: 'bpm' }
+    ]);
+    assert.equal(alertUpdate.notification.type, 'sos');
+    assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:test-event-1` }), 1);
+
+    const duplicate = await request('/api/device/telemetry', 'POST', deviceToken, {
+      alerts: [{ type: 'sos', eventId: 'test-event-1' }]
+    });
+    assert.equal(duplicate.status, 200);
+    assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:test-event-1` }), 1);
+
+    const sensorHistory = await request(`/api/sensors?personId=${personId}`, 'GET', userToken);
+    assert.equal(sensorHistory.status, 200);
+    assert.equal((await sensorHistory.json()).readings[0].value, 76);
+    const hiddenSourceId = await request('/api/notifications', 'GET', userToken);
+    assert.equal(hiddenSourceId.status, 200);
+    assert.equal((await hiddenSourceId.json()).notifications[0].sourceEventId, undefined);
+    assert.equal((await request('/api/device/telemetry', 'POST', userToken, { batteryLevel: 25 })).status, 401);
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, { batteryLevel: 101 })).status, 400);
+
+    const stale = new Date(Date.now() - DEVICE_OFFLINE_AFTER_MS - 1000);
+    await Device.updateOne({ _id: device._id }, { status: 'online', lastSeen: stale });
+    const offlineEvent = nextEvent(caregiver, 'device:update');
+    await realtime.sweepOfflineDevices();
+    assert.equal((await offlineEvent).status, 'offline');
+    assert.equal((await Device.findById(device._id)).status, 'offline');
+
+    await UserPersonAccess.updateOne(
+      { userId: user.id, personId: person._id },
+      { $set: { permissions: ['person:read', 'device:read', 'sensor:read'] } }
+    );
+    const revokedLocationEvent = nextEvent(caregiver, 'location:update', 250);
+    const afterRevocation = await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { latitude: 43.054, longitude: 17.434 }
+    });
+    assert.equal(afterRevocation.status, 200);
+    await assert.rejects(revokedLocationEvent, /Isteklo je čekanje/);
+    assert.equal((await realtime.io.in(`person:${personId}:location`).fetchSockets()).length, 0);
+
+    const indexes = await SensorReading.collection.indexes();
+    assert.ok(indexes.some((index) => index.key.createdAt === 1 && index.expireAfterSeconds === 604800));
+  } finally {
+    for (const socket of sockets) socket.disconnect();
+    if (realtime) await realtime.close();
+    else if (server?.listening) await new Promise((resolve) => server.close(resolve));
+    if (connected) {
+      await mongoose.connection.dropDatabase();
+      await mongoose.disconnect();
+    }
+  }
+});

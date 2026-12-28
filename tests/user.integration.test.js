@@ -106,6 +106,9 @@ test('korisničko sučelje, privatnost lokacija i obavijesti uz MongoDB', {
     assert.equal(userLogin.status, 200);
     assert.equal((await userLogin.clone().json()).token, undefined);
     const userCookie = userLogin.headers.get('set-cookie').split(';')[0];
+    const socketAsset = await request('/user/assets/socket.io.js', { cookies: userCookie });
+    assert.equal(socketAsset.status, 200);
+    assert.match(socketAsset.headers.get('content-type'), /javascript/);
     const bothCookies = `${adminCookie}; ${userCookie}`;
     assert.equal((await request('/admin', { cookies: bothCookies })).status, 200);
     assert.equal((await request('/user', { cookies: bothCookies })).status, 200);

@@ -10,6 +10,7 @@
   <script src="/user/leaflet/leaflet.js" defer></script>
   <script src="/user/maplibre/maplibre-gl-csp.js" defer></script>
   <script src="/user/maplibre/leaflet-maplibre-gl.js" defer></script>
+  <script src="/user/assets/socket.io.js" defer></script>
   <script src="/user/assets/user.js" defer></script>
 </head>
 <body>
@@ -30,7 +31,7 @@
       </div>
     </aside>
     <main class="main">
-      <header class="topbar"><span>SmartStick / <strong id="breadcrumb">Početna</strong></span><span class="topbar-badge">Za skrbnike</span></header>
+      <header class="topbar"><span>SmartStick / <strong id="breadcrumb">Početna</strong></span><span class="topbar-badge" id="realtime-status" role="status">Uspostavljanje veze…</span></header>
       <div class="content">
         <div id="message" class="notice" role="status" hidden></div>
         <section id="dashboard" class="view">
@@ -53,7 +54,7 @@
           <div class="page-heading"><div><p class="eyebrow">LOKACIJA</p><h1>Karta</h1><p class="muted">Posljednja dostupna lokacija odabrane osobe.</p></div><button class="button secondary" type="button" data-refresh="map">Osvježi lokaciju</button></div>
           <article class="panel map-panel">
             <label>Odaberite osobu<select id="map-person"><option value="">Odaberite…</option></select></label>
-            <p class="safety-note">Prikaz nije navigacijska uputa i ne potvrđuje pristupačnost ni sigurnost lokacije. Lokacija se osvježava svakih 10 sekundi dok je stranica vidljiva, ali može kasniti.</p>
+            <p class="safety-note">Prikaz nije navigacijska uputa i ne potvrđuje pristupačnost ni sigurnost lokacije. Nova lokacija prikazuje se uživo kada je veza dostupna; povremeno osvježavanje služi kao pričuvna provjera.</p>
             <p id="map-status" class="muted" role="status">Odaberite osobu za pregled lokacije.</p>
             <div id="map-view" class="map-view" aria-label="Karta posljednje lokacije" hidden></div>
             <p id="map-attribution" class="map-attribution" hidden>Podaci karte: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© suradnici OpenStreetMapa</a><span id="vector-attribution" hidden> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a></span>.</p>

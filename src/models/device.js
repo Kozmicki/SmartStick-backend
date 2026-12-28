@@ -24,5 +24,6 @@ deviceSchema.index(
   { assignedPersonId: 1 },
   { unique: true, partialFilterExpression: { assignedPersonId: { $type: 'objectId' } } }
 );
+deviceSchema.index({ status: 1, lastSeen: 1 });
 
 module.exports = mongoose.model('Device', deviceSchema);

@@ -20,6 +20,80 @@ let historyRequest = 0;
 let historyLoads = 0;
 let navigationRequest = 0;
 let automaticRefreshInProgress = false;
+let realtimeSocket;
+let realtimeSubscriptions = new Map();
+let viewSubscriptions = new Map();
+
+function syncRealtimeSubscriptions(force = false) {
+  if (!realtimeSocket?.connected) return;
+  const desired = new Map();
+  for (const [personId, channels] of viewSubscriptions) {
+    const current = desired.get(personId) || new Set();
+    channels.forEach((channel) => current.add(channel));
+    desired.set(personId, current);
+  }
+  if (!force) {
+    for (const [personId, previous] of realtimeSubscriptions) {
+      const current = desired.get(personId) || new Set();
+      const removed = [...previous].filter((channel) => !current.has(channel));
+      if (removed.length) realtimeSocket.emit('person:unsubscribe', { personId, channels: removed });
+    }
+  }
+  for (const [personId, channels] of desired) {
+    const previous = force ? new Set() : realtimeSubscriptions.get(personId) || new Set();
+    const added = [...channels].filter((channel) => !previous.has(channel));
+    if (added.length) realtimeSocket.emit('person:subscribe', { personId, channels: added });
+  }
+  realtimeSubscriptions = desired;
+}
+
+function setViewRealtimeSubscriptions(entries) {
+  viewSubscriptions = new Map(entries.filter(([personId]) => personId).map(([personId, channels]) => [personId.toLowerCase(), new Set(channels)]));
+  syncRealtimeSubscriptions();
+}
+
+function currentSection() {
+  return window.location.hash.slice(1).split('/')[0] || 'dashboard';
+}
+
+function refreshRealtimeView(personId, kind) {
+  const section = currentSection();
+  if (section === 'map' && document.querySelector('#map-person').value === personId && kind === 'location') {
+    loadMap(personId, { refresh: true });
+  } else if (section === 'history' && document.querySelector('#history-person').value === personId &&
+      ['location', 'sensor'].includes(kind)) {
+    loadHistory(personId, { refresh: true });
+  } else if (section === 'dashboard') {
+    loadDashboard().catch((error) => notify(`Osvježavanje pregleda nije uspjelo: ${error.message}`, true));
+  } else if (section === 'person' && window.location.hash.slice(1).split('/')[1] === personId) {
+    loadPerson(personId, navigationRequest).catch((error) => notify(`Osvježavanje podataka nije uspjelo: ${error.message}`, true));
+  } else if (section === 'notifications' && kind === 'alert') {
+    loadNotifications().catch((error) => notify(`Osvježavanje obavijesti nije uspjelo: ${error.message}`, true));
+  }
+}
+
+function connectRealtime() {
+  realtimeSocket = window.io({ autoConnect: false, withCredentials: true });
+  realtimeSocket.on('connect', () => {
+    document.querySelector('#realtime-status').textContent = 'Povezano uživo';
+    syncRealtimeSubscriptions(true);
+  });
+  realtimeSocket.on('disconnect', () => {
+    document.querySelector('#realtime-status').textContent = 'Veza uživo nije dostupna';
+  });
+  realtimeSocket.on('connect_error', () => {
+    document.querySelector('#realtime-status').textContent = 'Veza uživo nije dostupna';
+  });
+  for (const event of ['location:update', 'device:update', 'sensor:update']) {
+    const kind = { 'location:update': 'location', 'device:update': 'device', 'sensor:update': 'sensor' }[event];
+    realtimeSocket.on(event, ({ personId }) => refreshRealtimeView(personId, kind));
+  }
+  realtimeSocket.on('alert:new', ({ personId, notification }) => {
+    notify(`${notification.title}: ${notification.message}`);
+    refreshRealtimeView(personId, 'alert');
+  });
+  realtimeSocket.connect();
+}
 
 class ApiError extends Error {
   constructor(text, status) {
@@ -188,6 +262,7 @@ async function loadDashboard(sequence = navigationRequest) {
     throw error;
   }
   const visiblePersons = persons.persons.slice(0, 5);
+  setViewRealtimeSubscriptions(visiblePersons.map((person) => [person._id, ['location', 'device', 'sensor']]));
   const summaries = await Promise.all(visiblePersons.map(personSummary));
   if (sequence !== navigationRequest) return;
   if (visiblePersons.length) personContainer.replaceChildren(...visiblePersons.map((person, index) => personItem(person, summaries[index])));
@@ -221,9 +296,10 @@ async function loadPerson(id, sequence) {
   const { person } = await api(`/api/persons/${id}`);
   if (sequence !== navigationRequest) return;
   document.querySelector('#person-name').textContent = `${person.name} ${person.surname}`;
-  const [deviceResult, locationResult] = await Promise.allSettled([
+  const [deviceResult, locationResult, sensorResult] = await Promise.allSettled([
     api(`/api/devices?personId=${id}`),
-    api(`/api/locations?personId=${id}`)
+    api(`/api/locations?personId=${id}`),
+    api(`/api/sensors?personId=${id}`)
   ]);
   if (sequence !== navigationRequest) return;
   let deviceLines;
@@ -241,9 +317,15 @@ async function loadPerson(id, sequence) {
     const location = locationResult.value.locations[0];
     locationLines = location ? [`Koordinate: ${coordinates(location)}.`, `Vrijeme: ${formatTime(location.timestamp)}.`, `Izvor: ${locationSource(location)}.`] : ['Nema zabilježenih lokacija.'];
   }
+  const sensorLines = sensorResult.status === 'rejected'
+    ? [sensorResult.reason.status === 404 ? 'Senzorski podaci nisu dostupni ili nemate ovlast za pregled.' : `Učitavanje senzora nije uspjelo: ${sensorResult.reason.message}`]
+    : sensorResult.value.readings.slice(0, 5).map((reading) =>
+      `${reading.type}: ${reading.value}${reading.unit ? ` ${reading.unit}` : ''} · ${formatTime(reading.timestamp)}.`
+    );
   details.replaceChildren(
     detailCard('SmartStick uređaj', deviceLines),
-    detailCard('Posljednja lokacija', locationLines, `#map/${id}`, 'Otvori kartu')
+    detailCard('Posljednja lokacija', locationLines, `#map/${id}`, 'Otvori kartu'),
+    detailCard('Senzorski podaci', sensorLines.length ? sensorLines : ['Nema zabilježenih očitanja.'])
   );
 }
 
@@ -482,6 +564,7 @@ async function navigate() {
   const sequence = ++navigationRequest;
   const [requested, parameter, routeId] = window.location.hash.slice(1).split('/');
   const section = Object.hasOwn(sections, requested) ? requested : 'dashboard';
+  setViewRealtimeSubscriptions([]);
   if (section !== 'map') resetMap();
   if (section !== 'history') historyRequest++;
   document.querySelectorAll('.view').forEach((view) => { view.hidden = view.id !== section; });
@@ -498,21 +581,25 @@ async function navigate() {
     else if (section === 'persons') await loadPersons(sequence);
     else if (section === 'person') {
       if (!/^[a-f0-9]{24}$/i.test(parameter || '')) throw new Error('Identifikator osobe nije valjan.');
+      setViewRealtimeSubscriptions([[parameter, ['location', 'device', 'sensor']]]);
       await loadPerson(parameter, sequence);
     } else if (section === 'map') {
       if (routeId && !/^[a-f0-9]{24}$/i.test(routeId)) throw new Error('Identifikator rute nije valjan.');
       mapRouteSessionId = routeId || '';
       const selected = await prepareSelector('map', parameter || '', sequence);
       if (sequence !== navigationRequest) return;
+      setViewRealtimeSubscriptions(selected ? [[selected, ['location', 'device']]] : []);
       await loadMap(selected);
     } else if (section === 'history') {
       const selected = await prepareSelector('history', parameter || '', sequence);
       if (sequence !== navigationRequest) return;
+      setViewRealtimeSubscriptions(selected ? [[selected, ['location', 'sensor']]] : []);
       pages.history = 1;
       await loadHistory(selected);
     } else if (section === 'navigation') {
       const selected = await prepareSelector('navigation', parameter || '', sequence);
       if (sequence !== navigationRequest) return;
+      setViewRealtimeSubscriptions([]);
       pages.navigation = 1;
       const services = await api('/api/navigation/services');
       if (sequence !== navigationRequest) return;
@@ -531,10 +618,12 @@ async function navigate() {
 
 document.querySelector('#map-person').addEventListener('change', (event) => {
   mapRouteSessionId = '';
+  setViewRealtimeSubscriptions(event.target.value ? [[event.target.value, ['location', 'device']]] : []);
   loadMap(event.target.value);
 });
 document.querySelector('#history-person').addEventListener('change', (event) => {
   pages.history = 1;
+  setViewRealtimeSubscriptions(event.target.value ? [[event.target.value, ['location', 'sensor']]] : []);
   loadHistory(event.target.value);
 });
 document.querySelector('#navigation-person').addEventListener('change', (event) => {
@@ -677,6 +766,7 @@ async function start() {
   try {
     const { user } = await api('/api/auth/me');
     document.querySelector('#account-name').textContent = `${user.name} ${user.surname}`;
+    connectRealtime();
     await navigate();
   } catch (error) {
     notify(error.message, true);

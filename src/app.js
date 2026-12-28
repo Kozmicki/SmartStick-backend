@@ -15,8 +15,10 @@ const notificationRoutes = require('./routes/notifications');
 const { userPages } = require('./routes/user-pages');
 const mapConfig = require('./routes/map-config');
 const navigationRoutes = require('./routes/navigation');
+const sensorRoutes = require('./routes/sensors');
+const { createDeviceTelemetryRouter } = require('./routes/device-telemetry');
 
-function createApp({ getDatabaseState = () => mongoose.connection.readyState } = {}) {
+function createApp({ getDatabaseState = () => mongoose.connection.readyState, realtime } = {}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -41,6 +43,8 @@ function createApp({ getDatabaseState = () => mongoose.connection.readyState } =
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/map', mapConfig);
   app.use('/api/navigation', navigationRoutes);
+  app.use('/api/sensors', sensorRoutes);
+  if (realtime) app.use('/api/device', createDeviceTelemetryRouter(realtime));
   app.use('/api/admin', adminApi);
   app.use('/admin', adminPages);
   app.use('/user', userPages);

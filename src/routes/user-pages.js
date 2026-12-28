@@ -8,6 +8,7 @@ const publicDir = path.join(__dirname, '../public/user');
 const leafletDir = path.join(path.dirname(require.resolve('leaflet/package.json')), 'dist');
 const maplibreDir = path.join(path.dirname(require.resolve('maplibre-gl/package.json')), 'dist');
 const maplibreLeaflet = require.resolve('@maplibre/maplibre-gl-leaflet');
+const socketClient = path.join(path.dirname(require.resolve('socket.io')), '../client-dist/socket.io.js');
 
 function tilesDirectory() {
   return path.resolve(process.env.OSM_TILES_DIR || 'tiles');
@@ -40,6 +41,7 @@ router.get('/assets/user.css', (req, res) => res.sendFile(path.join(publicDir, '
 router.get('/assets/login.js', (req, res) => res.sendFile(path.join(publicDir, 'login.js')));
 router.get('/', requireUserPage, (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
 router.get('/assets/user.js', requireUserPage, (req, res) => res.sendFile(path.join(publicDir, 'user.js')));
+router.get('/assets/socket.io.js', requireUserPage, (req, res) => res.sendFile(socketClient));
 router.use('/leaflet', requireUserPage, express.static(leafletDir, { index: false, fallthrough: false }));
 router.get('/maplibre/:asset', requireUserPage, (req, res) => {
   const assets = {

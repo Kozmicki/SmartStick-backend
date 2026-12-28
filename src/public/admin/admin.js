@@ -9,6 +9,7 @@ const permissionLabels = {
   'person:read': 'Osoba',
   'device:read': 'Uređaj',
   'location:read': 'Lokacija',
+  'sensor:read': 'Senzori',
   'notification:read': 'Obavijesti',
   'navigation:read': 'Pregled navigacije',
   'navigation:write': 'Upravljanje navigacijom'
@@ -363,6 +364,7 @@ function grantForm(consent) {
     { name: 'person:read', label: 'Pregled osobe', type: 'checkbox' },
     { name: 'device:read', label: 'Pregled uređaja', type: 'checkbox' },
     { name: 'location:read', label: 'Pregled lokacije i povijesti', type: 'checkbox' },
+    { name: 'sensor:read', label: 'Pregled senzorskih podataka', type: 'checkbox' },
     { name: 'notification:read', label: 'Pregled obavijesti', type: 'checkbox' },
     { name: 'navigation:read', label: 'Pregled navigacijskih sesija i ruta', type: 'checkbox' },
     { name: 'navigation:write', label: 'Stvaranje i upravljanje navigacijskim sesijama', type: 'checkbox', help: 'Za navigaciju su također potrebne ovlasti za pregled osobe i lokacije.' }
