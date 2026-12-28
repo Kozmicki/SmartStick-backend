@@ -18,10 +18,19 @@ function loadEnvironment(env = process.env) {
   if (!/^\d+$/.test(portValue) || Number(portValue) < 1 || Number(portValue) > 65535) {
     throw new ConfigurationError('PORT mora biti cijeli broj između 1 i 65535.');
   }
+  const host = env.HOST?.trim() || '0.0.0.0';
 
   const nodeEnv = env.NODE_ENV || 'development';
   if (!['development', 'test', 'production'].includes(nodeEnv)) {
     throw new ConfigurationError('NODE_ENV mora biti development, test ili production.');
+  }
+
+  const trustProxyValue = env.TRUST_PROXY?.trim() || 'false';
+  if (!['false', 'loopback'].includes(trustProxyValue)) {
+    throw new ConfigurationError('TRUST_PROXY mora biti false ili loopback.');
+  }
+  if (trustProxyValue === 'loopback' && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
+    throw new ConfigurationError('TRUST_PROXY=loopback zahtijeva HOST na loopback adresi.');
   }
 
   const whisperEnabledValue = (env.WHISPER_ENABLED?.trim() || 'false').toLowerCase();
@@ -40,9 +49,10 @@ function loadEnvironment(env = process.env) {
 
   return {
     port: Number(portValue),
-    host: env.HOST?.trim() || '0.0.0.0',
+    host,
     nodeEnv,
     mongoUri,
+    trustProxy: trustProxyValue === 'loopback' ? 'loopback' : false,
     whisper: {
       enabled: whisperEnabled,
       executable: env.WHISPER_CPP_PATH?.trim() || 'whisper-cli',

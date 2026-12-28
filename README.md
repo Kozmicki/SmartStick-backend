@@ -4,7 +4,7 @@ SmartStick je planirani sustav za podršku osobama pri kretanju i njihovim skrbn
 
 ## Tehnologije i struktura
 
-Potrebni su Node.js 20.19 ili noviji i MongoDB. Poslužitelj koristi Express, Mongoose, bcrypt, dotenv, Helmet i express-rate-limit; karta koristi lokalno poslužene Leaflet, MapLibre i OpenStreetMap podatke. Neobavezna lokalna obrada zvuka koristi instalirane FFmpeg i Whisper.cpp.
+Potrebni su Node.js 20.19 ili noviji i MongoDB. Projekt zadržava tu donju kompatibilnost, ali za javni deployment koristite Node.js 24 jer su linije 20 i 22 dosegle kraj podrške ([službeni raspored](https://nodejs.org/en/about/eol)). Poslužitelj koristi Express, Mongoose, bcrypt, dotenv, Helmet i express-rate-limit; karta koristi lokalno poslužene Leaflet, MapLibre i OpenStreetMap podatke. Neobavezna lokalna obrada zvuka koristi instalirane FFmpeg i Whisper.cpp.
 
 - `server.js` – pokretanje i zaustavljanje poslužitelja.
 - `src/app.js` – Express aplikacija i provjera zdravlja.
@@ -37,6 +37,7 @@ Postavke su:
 | `PORT` | Port poslužitelja; zadano `3000`. |
 | `HOST` | Adresa za slušanje; zadano `0.0.0.0`. |
 | `NODE_ENV` | `development`, `test` ili `production`; zadano `development`. |
+| `TRUST_PROXY` | `false` (zadano) ili `loopback` uz `HOST=127.0.0.1`, `::1` ili `localhost` i lokalni obrnuti proxy. |
 | `OSM_TILES_DIR` | Lokalni direktorij PNG pločica karte; zadano `./tiles`. |
 | `NOMINATIM_URL` | Neobavezna početna adresa privatnog lokalnog Nominatima, primjerice `http://127.0.0.1:8080`. |
 | `VALHALLA_URL` | Neobavezna početna adresa privatne lokalne Valhalle, primjerice `http://127.0.0.1:8002`. |
@@ -144,9 +145,15 @@ Otvoreni nacrti i planirane rute istječu sedam dana nakon posljednje promjene, 
 
 Za zaštićene rute pošaljite zaglavlje `Authorization: Bearer <token>` ili koristite kolačić administratorskog preglednika. Token vrijedi osam sati, u bazi se čuva samo njegov hash, a odjava ga odmah opoziva. Deaktiviran korisnik ne može koristiti postojeću sesiju. Uloge su isključivo `admin` i `user`. Samostalna registracija i uređivanje vlastitog profila još nisu implementirani.
 
-Token je potrebno čuvati kao tajnu, ne stavljati ga u URL ili zapisnike i koristiti isključivo preko HTTPS-a. Ograničenje prijava trenutačno je po procesu; za više instanci potreban je zajednički spremnik ograničenja. Iza obrnutog proxyja zadana konfiguracija ne prepoznaje stvarnu IP adresu klijenta, pa je prije produkcije potrebno sigurno podesiti pouzdani proxy i ograničavanje prijava.
+Token je potrebno čuvati kao tajnu, ne stavljati ga u URL ili zapisnike i koristiti isključivo preko HTTPS-a. Ograničenje prijava trenutačno je po procesu; za više instanci potreban je zajednički spremnik ograničenja. Iza Nginxa na istom računalu postavite `TRUST_PROXY=loopback` i vežite aplikaciju na `HOST=127.0.0.1`; nemojte vjerovati proxy zaglavljima ako se aplikacija može izravno dosegnuti s javne mreže.
 
-Testove pokrenite naredbom `npm test`. Integracijski test autentifikacije zahtijeva MongoDB i uključuje se s `TEST_MONGODB_URI=mongodb://127.0.0.1:27017 npm test`; stvara i na kraju briše zasebnu nasumično imenovanu testnu bazu.
+## Testiranje, sigurnost i deployment
+
+`npm test` pokreće provjere API-ja, prijave, autorizacije, Socket.IO i lokalnog Whisper servisa. Integracijski testovi zahtijevaju MongoDB i uključuju se s `TEST_MONGODB_URI=mongodb://127.0.0.1:27017 npm test`; stvaraju i na kraju brišu zasebne nasumično imenovane testne baze. GitHub Actions workflow pokreće ih uz MongoDB na Node.js 20, 22 i 24 te provjerava produkcijske npm ovisnosti.
+
+Sigurnosne provjere uključuju `npm audit --omit=dev`, hashiranje lozinki i tokena, ograničenje pokušaja prijave, sigurne kolačiće, provjeru ovlasti pri svakoj Socket.IO isporuci i odbijanje drugog Origin-a. Audit paketa ne zamjenjuje penetracijski test, sigurnosnu reviziju poslužitelja ni postupke privatnosti i odgovora na incidente.
+
+Predlošci za odabranu arhitekturu DigitalOcean Droplet + Nginx + systemd i MongoDB Atlas nalaze se u [deploy/digitalocean/README.md](./deploy/digitalocean/README.md). Deployment nije automatski: prije produkcije zasebno konfigurirajte DNS, TLS, Cloud Firewall, Atlas IP allowlist, privatne tajne i trajne datoteke karte.
 
 ## Osobe, uređaji i ovlasti
 

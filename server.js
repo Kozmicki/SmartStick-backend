@@ -27,7 +27,7 @@ async function start() {
 
   const realtime = createRealtime();
   const whisper = createWhisperService(config.whisper);
-  const server = createServer(createApp({ realtime, whisper }));
+  const server = createServer(createApp({ realtime, whisper, trustProxy: config.trustProxy }));
   realtime.attach(server);
   server.listen(config.port, config.host, () => {
     realtime.start();

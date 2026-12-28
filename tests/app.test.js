@@ -35,6 +35,11 @@ test('izlaže neobavezni Whisper servis samo unutar Express aplikacije', () => {
   assert.equal(app.locals.whisper, whisper);
 });
 
+test('povjerava samo eksplicitno konfigurirani proxy', () => {
+  assert.equal(createApp().get('trust proxy'), false);
+  assert.equal(createApp({ trustProxy: 'loopback' }).get('trust proxy'), 'loopback');
+});
+
 test('vraća hrvatske poruke za nepostojeće adrese i neispravan JSON', async () => {
   await withServer(1, async (url) => {
     const missing = await fetch(`${url}/nepoznato`);

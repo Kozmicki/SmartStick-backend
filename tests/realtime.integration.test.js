@@ -35,6 +35,27 @@ async function connectedSocket(url, token, headers = {}) {
   return socket;
 }
 
+async function rejectedSocket(url, token, headers = {}) {
+  const socket = createSocket(url, {
+    autoConnect: false,
+    forceNew: true,
+    reconnection: false,
+    timeout: 3000,
+    transports: ['websocket'],
+    extraHeaders: { Cookie: `smartstick_user_session=${token}`, ...headers }
+  });
+  try {
+    const error = await new Promise((resolve) => {
+      socket.once('connect', () => resolve(null));
+      socket.once('connect_error', resolve);
+      socket.connect();
+    });
+    assert.ok(error instanceof Error, 'Realtime veza trebala je biti odbijena.');
+  } finally {
+    socket.disconnect();
+  }
+}
+
 function nextEvent(socket, event, timeout = 5000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -161,6 +182,8 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       consentedAt: new Date()
     });
 
+    await rejectedSocket(base, userToken, { Origin: 'https://neovlasteni.example' });
+    await rejectedSocket(base, adminToken);
     const caregiver = await connectedSocket(base, userToken);
     sockets.push(caregiver);
     const noAccess = await connectedSocket(base, outsiderToken);
