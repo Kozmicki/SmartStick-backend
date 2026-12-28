@@ -1,6 +1,6 @@
 # SmartStick firmware
 
-Samostalni PlatformIO projekt za razvoj firmwarea na ESP32-WROOM-32. Projekt je odvojen od Node.js izvornog koda u direktoriju `SmartStick-Firmware/`. GPS, mikrofon i motori još nisu implementirani niti se pretpostavlja da su fizički spojeni.
+Samostalni PlatformIO projekt za razvoj firmwarea na ESP32-WROOM-32. Projekt je odvojen od Node.js izvornog koda u direktoriju `SmartStick-Firmware/`. GPS simulator je implementiran; mikrofon i fizički vibro motori nisu spojeni. Motori su prema zadanim postavkama simulirani.
 
 ## Faza 1
 
@@ -104,6 +104,12 @@ SmartStick-Firmware/
     │   ├── DeviationDetector.h
     │   ├── RouteManager.cpp
     │   └── RouteManager.h
+    ├── motors/
+    │   ├── MotorOutput.cpp
+    │   ├── MotorOutput.h
+    │   ├── PwmMotorOutput.cpp
+    │   ├── VibrationManager.cpp
+    │   └── VibrationManager.h
     ├── network/
     │   ├── BackendClient.cpp
     │   ├── BackendClient.h
@@ -118,7 +124,8 @@ SmartStick-Firmware/
 │       ├── test_device_identity.cpp
 │       ├── test_gps_simulator.cpp
 │       ├── test_navigation.cpp
-│       └── test_private_ipv4.cpp
+│       ├── test_private_ipv4.cpp
+│       └── test_vibration.cpp
 ```
 
 Predložena modularna struktura budućih faza:
@@ -197,6 +204,21 @@ c++ -std=c++11 -Wall -Wextra -Werror -I include \
 Kompajliranje firmwarea i host testiranje ne zamjenjuju provjeru stvarnog NVS-a nakon prekida napajanja. Za to je potrebno spojiti ESP32 i usporediti oba ispisana identifikatora prije i nakon ponovnog pokretanja.
 
 Pri pokretanju Serial Monitor prikazuje poruku o pokretanju, verziju firmwarea, ID-jeve i status mreže na hrvatskom jeziku. Svakih pet sekundi ispisuje se stanje Wi-Fi veze i lokalnog poslužitelja. Poruke loggera imaju razine `GREŠKA`, `UPOZORENJE`, `INFO` i `OTKLANJANJE_POGREŠAKA`; zadana razina je `INFO`, pa se poruke za otklanjanje pogrešaka ne ispisuju.
+
+## Faza 7 – vibro motori
+
+`VibrationManager` pretvara odstupanje izvan mrtve zone u neblokirajuće vibracijske impulse: odstupanje ulijevo aktivira lijevi motor, a odstupanje udesno desni motor. Nepoznato odstupanje i lokacija unutar mrtve zone zaustavljaju oba motora. Impuls traje 250 ms u ciklusu od 600 ms, a simulirana snaga je 180/255.
+
+Zadani način rada je simulacija (`SMARTSTICK_VIBRATION_SIMULATION 1`); Serial Monitor ispisuje promjene stanja lijevog i desnog motora bez upravljanja GPIO-ima. PWM koristi LEDC na 200 Hz i 8-bitnu razlučivost, ali se ne aktivira dok simulacija nije isključena i dva sigurna, različita GPIO pina nisu zadana u lokalnom `include/secrets.h`. Pwm izlaz odbija nedodijeljene, iste ili rezervirane pinove. Motore ne spajati izravno na ESP32 GPIO: koristiti odgovarajući tranzistorski/driver sklop i vanjsko napajanje prema specifikaciji motora. Fizičko ožičenje još nije potvrđeno ni testirano.
+
+Host test provjerava lijevi i desni motor, pulsiranje, zaustavljanje u mrtvoj zoni i odbijanje neispravnog pokretanja:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
+  src/motors/VibrationManager.cpp test/host/test_vibration.cpp \
+  -o /tmp/smartstick_vibration_test
+/tmp/smartstick_vibration_test
+```
 
 ## Mrežna arhitektura i Bluetooth
 

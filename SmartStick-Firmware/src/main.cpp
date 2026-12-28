@@ -6,10 +6,13 @@
 #include "gps/GPSManager.h"
 #include "gps/GPSSimulator.h"
 #include "identity/DeviceIdentity.h"
+#include "motors/MotorOutput.h"
+#include "motors/VibrationManager.h"
 #include "navigation/DeviationDetector.h"
 #include "navigation/RouteManager.h"
 #include "network/BackendClient.h"
 #include "network/NetworkManager.h"
+#include "pins.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -30,9 +33,18 @@ smartstick::gps::GpsFilter gpsFilter(
 smartstick::navigation::RouteManager routeManager;
 smartstick::navigation::DeviationDetector deviationDetector(
     smartstick::config::kRouteDeviationDeadZoneMeters);
+smartstick::motors::SimulatedMotorOutput simulatedMotorOutput;
+smartstick::motors::PwmMotorOutput pwmMotorOutput(
+    smartstick::pins::kMotorLeft, smartstick::pins::kMotorRight);
+smartstick::motors::MotorOutput& selectedMotorOutput =
+    smartstick::config::kVibrationSimulationEnabled
+        ? static_cast<smartstick::motors::MotorOutput&>(simulatedMotorOutput)
+        : static_cast<smartstick::motors::MotorOutput&>(pwmMotorOutput);
+smartstick::motors::VibrationManager vibrationManager(selectedMotorOutput);
 smartstick::network::NetworkManager networkManager;
 smartstick::network::BackendClient backendClient(networkManager);
 bool identityReady = false;
+bool vibrationReady = false;
 bool networkConfigured = false;
 bool backendConfigured = false;
 bool backendConnected = false;
@@ -49,6 +61,16 @@ void setup() {
   smartstick::logging::info("POKRETANJE SMARTSTICK UREĐAJA");
   smartstick::logging::info("Ciljna pločica: ESP32-WROOM-32");
   smartstick::logging::info("Verzija firmwarea: " SMARTSTICK_FIRMWARE_VERSION);
+  smartstick::logging::info("Faza 7: pokretanje vibracijskog izlaza.");
+  vibrationReady = vibrationManager.begin();
+  if (!vibrationReady) {
+    smartstick::logging::error(
+        "Vibro izlaz nije spreman; navigacija će raditi bez vibracijskih upozorenja.");
+  } else {
+    smartstick::logging::info(smartstick::config::kVibrationSimulationEnabled
+        ? "Vibro motori rade u simulacijskom načinu."
+        : "Vibro motori rade putem PWM izlaza.");
+  }
   smartstick::logging::info("Faza 6: pokretanje navigacije i mrežne komunikacije.");
   identityReady = deviceIdentity.begin();
   if (identityReady) {
@@ -63,8 +85,7 @@ void setup() {
   networkConfigured = networkManager.begin();
   backendConfigured = backendClient.begin();
   smartstick::logging::info("Navigacija: upravitelj rute, GPS filtar i detektor odstupanja su spremni.");
-  smartstick::logging::info("Mikrofon i vibro motori: nisu aktivni.");
-  smartstick::logging::info("GPIO pinovi ostaju neodabrani do potvrde stvarnog ožičenja.");
+  smartstick::logging::info("Mikrofon nije aktivan; fizički vibro motori nisu spojeni.");
 }
 
 void loop() {
@@ -73,6 +94,7 @@ void loop() {
   static unsigned long lastRouteFetchAt = 0;
   static bool backendCheckAttempted = false;
   static bool routeFetchAttempted = false;
+  static bool vibrationErrorReported = false;
   static unsigned long lastDeviationLogAt = 0;
   static bool deviationWasReported = false;
   static smartstick::navigation::DeviationSide lastDeviationSide =
@@ -179,6 +201,25 @@ void loop() {
       smartstick::logging::info(backendConnected
           ? "STANJE: veza s lokalnim poslužiteljem je potvrđena."
           : "STANJE: Wi-Fi radi; čeka se potvrda lokalnog poslužitelja.");
+    }
+  }
+
+  if (vibrationReady) {
+    const bool activeDeviation = backendConnected && gpsSimulationStarted &&
+        routeManager.hasActiveRoute() && deviationWasReported;
+    const smartstick::navigation::DeviationSide vibrationSide = activeDeviation
+        ? lastDeviationSide
+        : smartstick::navigation::DeviationSide::OnRoute;
+    if (!vibrationManager.update(vibrationSide, activeDeviation,
+                                 static_cast<uint32_t>(now))) {
+      if (!vibrationErrorReported) {
+        smartstick::logging::error(
+            "Neuspjelo upravljanje vibro motorima; pokušavam zaustaviti izlaze.");
+        vibrationErrorReported = true;
+      }
+      vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
+                              false, static_cast<uint32_t>(now));
+      vibrationReady = false;
     }
   }
 

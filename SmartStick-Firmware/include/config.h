@@ -1,6 +1,8 @@
 #ifndef SMARTSTICK_CONFIG_H
 #define SMARTSTICK_CONFIG_H
 
+#include <stdint.h>
+
 #define SMARTSTICK_FIRMWARE_VERSION "0.1.0"
 
 #if defined(__has_include)
@@ -37,6 +39,10 @@
 #define SMARTSTICK_DEVICE_TOKEN ""
 #endif
 
+#ifndef SMARTSTICK_VIBRATION_SIMULATION
+#define SMARTSTICK_VIBRATION_SIMULATION 1
+#endif
+
 namespace smartstick {
 namespace config {
 
@@ -58,6 +64,12 @@ constexpr double kGpsSimulationEndLongitude = 17.4354867;
 constexpr double kGpsSimulationStepMeters = 15.0;
 constexpr unsigned long kGpsSimulationIntervalMs = 1000UL;
 constexpr double kGpsSimulationAccuracyMeters = 5.0;
+constexpr bool kVibrationSimulationEnabled = SMARTSTICK_VIBRATION_SIMULATION != 0;
+constexpr unsigned long kVibrationPulsePeriodMs = 600UL;
+constexpr unsigned long kVibrationPulseOnMs = 250UL;
+constexpr uint8_t kVibrationPwmFrequencyHz = 200;
+constexpr uint8_t kVibrationPwmResolutionBits = 8;
+constexpr uint8_t kVibrationActiveDuty = 180;
 constexpr char kPrimaryWifiSsid[] = SMARTSTICK_WIFI_PRIMARY_SSID;
 constexpr char kPrimaryWifiPassword[] = SMARTSTICK_WIFI_PRIMARY_PASSWORD;
 constexpr char kHotspotWifiSsid[] = SMARTSTICK_WIFI_HOTSPOT_SSID;
