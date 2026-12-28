@@ -44,7 +44,7 @@ function createApp({ getDatabaseState = () => mongoose.connection.readyState, re
   app.use('/api/map', mapConfig);
   app.use('/api/navigation', navigationRoutes);
   app.use('/api/sensors', sensorRoutes);
-  if (realtime) app.use('/api/device', createDeviceTelemetryRouter(realtime));
+  app.use('/api/device', createDeviceTelemetryRouter(realtime));
   app.use('/api/admin', adminApi);
   app.use('/admin', adminPages);
   app.use('/user', userPages);

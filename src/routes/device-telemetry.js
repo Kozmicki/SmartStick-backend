@@ -1,14 +1,13 @@
 const express = require('express');
-const { createHash } = require('node:crypto');
 const Device = require('../models/device');
 const Location = require('../models/location');
 const Notification = require('../models/notification');
-const Person = require('../models/person');
 const SensorReading = require('../models/sensor-reading');
 const User = require('../models/user');
 const UserPersonAccess = require('../models/user-person-access');
 const Consent = require('../models/consent');
 const { validPoint } = require('../services/navigation-providers');
+const { requireDeviceAuth } = require('../middleware/device-auth');
 
 const allowedFields = new Set(['location', 'batteryLevel', 'sensors', 'alerts']);
 
@@ -65,19 +64,49 @@ async function permittedAlertRecipients(personId) {
   return User.find({ _id: { $in: userIds }, role: 'user', isActive: true }).select('_id');
 }
 
+async function recordDeviceHeartbeat(device, updates = {}) {
+  return Device.findOneAndUpdate(
+    {
+      _id: device._id,
+      tokenHash: device.tokenHash,
+      isActive: true,
+      assignedPersonId: device.assignedPersonId
+    },
+    { $set: { status: 'online', lastSeen: new Date(), ...updates } },
+    { returnDocument: 'after', runValidators: true }
+  );
+}
+
+async function refreshDeviceHeartbeat(device, realtime) {
+  const updatedDevice = await recordDeviceHeartbeat(device);
+  if (updatedDevice && device.status !== updatedDevice.status) {
+    await realtime?.publishDevice(device.assignedPersonId, updatedDevice);
+  }
+  return updatedDevice;
+}
+
 function createDeviceTelemetryRouter(realtime) {
   const router = express.Router();
-  router.post('/telemetry', async (req, res) => {
-    const authorization = req.get('Authorization');
-    const bearer = authorization && /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization);
-    if (!bearer) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
+  router.use(requireDeviceAuth);
+  router.get('/config', async (req, res) => {
+    const device = await refreshDeviceHeartbeat(req.device, realtime);
+    if (!device) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
+    res.set('Cache-Control', 'no-store').json({ configuration: device.configuration });
+  });
 
-    const tokenHash = createHash('sha256').update(bearer[1]).digest('hex');
-    const device = await Device.findOne({ tokenHash, isActive: true }).select('+tokenHash');
-    if (!device || !device.assignedPersonId ||
-        !await Person.exists({ _id: device.assignedPersonId, isActive: true })) {
-      return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
-    }
+  router.get('/status', async (req, res) => {
+    const device = await refreshDeviceHeartbeat(req.device, realtime);
+    if (!device) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
+    res.set('Cache-Control', 'no-store').json({
+      status: device.status,
+      batteryLevel: device.batteryLevel ?? null,
+      lastSeen: device.lastSeen,
+      firmwareVersion: device.firmwareVersion ?? null
+    });
+  });
+
+  router.post('/telemetry', async (req, res) => {
+    const { device } = req;
 
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
@@ -91,17 +120,9 @@ function createDeviceTelemetryRouter(realtime) {
     }
 
     const receivedAt = new Date();
-    const updatedDevice = await Device.findOneAndUpdate(
-      { _id: device._id, tokenHash, isActive: true, assignedPersonId: device.assignedPersonId },
-      {
-        $set: {
-          status: 'online',
-          lastSeen: receivedAt,
-          ...(body.batteryLevel === undefined ? {} : { batteryLevel: body.batteryLevel })
-        }
-      },
-      { returnDocument: 'after', runValidators: true }
-    );
+    const updatedDevice = await recordDeviceHeartbeat(device, {
+      ...(body.batteryLevel === undefined ? {} : { batteryLevel: body.batteryLevel })
+    });
     if (!updatedDevice) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
 
     if (body.location) {
@@ -112,7 +133,7 @@ function createDeviceTelemetryRouter(realtime) {
         timestamp: body.location.timestamp ? new Date(body.location.timestamp) : receivedAt,
         source: 'device'
       });
-      await realtime.publishLocation(device.assignedPersonId, {
+      await realtime?.publishLocation(device.assignedPersonId, {
         latitude: location.latitude,
         longitude: location.longitude,
         accuracy: location.accuracy,
@@ -132,7 +153,7 @@ function createDeviceTelemetryRouter(realtime) {
         unit: sensor.unit,
         timestamp: receivedAt
       })));
-      await realtime.publishSensors(device.assignedPersonId, readings.map((reading) => ({
+      await realtime?.publishSensors(device.assignedPersonId, readings.map((reading) => ({
         type: reading.type, value: reading.value, unit: reading.unit, timestamp: reading.timestamp
       })));
     }
@@ -167,11 +188,11 @@ function createDeviceTelemetryRouter(realtime) {
           isRead: notification.isRead,
           createdAt: notification.createdAt
         };
-        await realtime.publishAlert(recipient._id, device.assignedPersonId, safeNotification);
+        await realtime?.publishAlert(recipient._id, device.assignedPersonId, safeNotification);
       }
     }
 
-    await realtime.publishDevice(device.assignedPersonId, updatedDevice);
+    await realtime?.publishDevice(device.assignedPersonId, updatedDevice);
     res.set('Cache-Control', 'no-store').json({
       received: true,
       locationReceived: Boolean(body.location),

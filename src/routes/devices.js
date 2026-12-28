@@ -8,6 +8,21 @@ const { pageNumber, validId, validText } = require('../utils/inputs');
 
 const router = express.Router();
 router.use(requireAuth);
+const deviceConfigurationFields = new Set([
+  'telemetryIntervalSeconds', 'gpsIntervalSeconds', 'sensorIntervalSeconds'
+]);
+
+function validDeviceConfiguration(body, current) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.keys(body).length ||
+      Object.keys(body).some((key) => !deviceConfigurationFields.has(key))) return false;
+  for (const [key, value] of Object.entries(body)) {
+    const max = key === 'telemetryIntervalSeconds' ? 90 : 3600;
+    if (!Number.isInteger(value) || value < 15 || value > max) return false;
+  }
+  const next = { ...current.toObject(), ...body };
+  return next.gpsIntervalSeconds >= next.telemetryIntervalSeconds &&
+    next.sensorIntervalSeconds >= next.telemetryIntervalSeconds;
+}
 
 function newDeviceToken() {
   const token = randomBytes(32).toString('base64url');
@@ -76,6 +91,18 @@ router.patch('/:id', requireRole('admin'), async (req, res) => {
   const device = await Device.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after', runValidators: true });
   if (!device) return res.status(404).json({ poruka: 'Uređaj nije pronađen.' });
   res.json({ device });
+});
+
+router.patch('/:id/config', requireRole('admin'), async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ poruka: 'Identifikator uređaja nije valjan.' });
+  const device = await Device.findById(req.params.id);
+  if (!device) return res.status(404).json({ poruka: 'Uređaj nije pronađen.' });
+  if (!validDeviceConfiguration(req.body, device.configuration)) {
+    return res.status(400).json({ poruka: 'Intervali konfiguracije moraju biti cijeli brojevi u dopuštenom rasponu.' });
+  }
+  device.configuration.set(req.body);
+  await device.save();
+  res.set('Cache-Control', 'no-store').json({ configuration: device.configuration });
 });
 
 router.put('/:id/person', requireRole('admin'), async (req, res) => {

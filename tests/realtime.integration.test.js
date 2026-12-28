@@ -116,6 +116,34 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       tokenHash: createHash('sha256').update(deviceToken).digest('hex'),
       assignedPersonId: person._id
     });
+    assert.equal((await request('/api/device/config', 'GET', null)).status, 401);
+    const defaultConfiguration = await request('/api/device/config', 'GET', deviceToken);
+    assert.equal(defaultConfiguration.status, 200);
+    assert.deepEqual((await defaultConfiguration.json()).configuration, {
+      telemetryIntervalSeconds: 30,
+      gpsIntervalSeconds: 30,
+      sensorIntervalSeconds: 60
+    });
+    const deviceStatus = await request('/api/device/status', 'GET', deviceToken);
+    assert.equal(deviceStatus.status, 200);
+    assert.equal((await deviceStatus.json()).status, 'online');
+    const changedConfiguration = await request(`/api/devices/${device.id}/config`, 'PATCH', adminToken, {
+      telemetryIntervalSeconds: 45,
+      gpsIntervalSeconds: 60,
+      sensorIntervalSeconds: 90
+    });
+    assert.equal(changedConfiguration.status, 200);
+    assert.deepEqual((await changedConfiguration.json()).configuration, {
+      telemetryIntervalSeconds: 45,
+      gpsIntervalSeconds: 60,
+      sensorIntervalSeconds: 90
+    });
+    assert.equal((await request(`/api/devices/${device.id}/config`, 'PATCH', userToken, {
+      telemetryIntervalSeconds: 30
+    })).status, 403);
+    assert.equal((await request(`/api/devices/${device.id}/config`, 'PATCH', adminToken, {
+      telemetryIntervalSeconds: 70
+    })).status, 400);
     await UserPersonAccess.create({
       userId: user.id,
       personId: person._id,
