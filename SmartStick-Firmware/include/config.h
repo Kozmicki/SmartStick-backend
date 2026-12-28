@@ -39,10 +39,6 @@
 #define SMARTSTICK_DEVICE_TOKEN ""
 #endif
 
-#ifndef SMARTSTICK_PAN_TARGET_NAME
-#define SMARTSTICK_PAN_TARGET_NAME ""
-#endif
-
 #ifndef SMARTSTICK_VIBRATION_SIMULATION
 #define SMARTSTICK_VIBRATION_SIMULATION 1
 #endif
@@ -88,7 +84,6 @@ constexpr char kHotspotWifiPassword[] = SMARTSTICK_WIFI_HOTSPOT_PASSWORD;
 constexpr char kBackendHost[] = SMARTSTICK_BACKEND_HOST;
 constexpr unsigned int kBackendPort = SMARTSTICK_BACKEND_PORT;
 constexpr char kDeviceToken[] = SMARTSTICK_DEVICE_TOKEN;
-constexpr char kPanTargetName[] = SMARTSTICK_PAN_TARGET_NAME;
 
 }
 }

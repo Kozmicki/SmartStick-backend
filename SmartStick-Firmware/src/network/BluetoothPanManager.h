@@ -16,7 +16,7 @@ class BluetoothPanManager {
  public:
   BluetoothPanManager();
 
-  bool begin(const char* localName, const char* targetName);
+  bool begin(const char* localName);
   void loop();
   bool isConnected() const;
 
@@ -29,22 +29,26 @@ class BluetoothPanManager {
                        esp_bt_gap_cb_param_t* parameter);
   void processPanEvent(esp_pan_cb_event_t event,
                        esp_pan_cb_param_t* parameter);
-  bool startDiscovery();
 
   static BluetoothPanManager* instance_;
   mutable portMUX_TYPE stateMux_;
   char localName_[32];
-  char targetName_[ESP_BT_GAP_MAX_BDNAME_LEN + 1];
   esp_bd_addr_t peerAddress_;
+  esp_bd_addr_t activePeerAddress_;
+  esp_bd_addr_t openedPeerAddress_;
   uint16_t pendingHandle_;
+  uint16_t activeHandle_;
+  uint16_t closedHandle_;
+  esp_pan_status_t openedStatus_;
   bool started_;
   bool panInitialized_;
-  bool discoveryPending_;
-  bool discoveryStopped_;
-  bool peerFound_;
+  bool panReady_;
+  bool peerAddressValid_;
+  bool peerAddressNeedsSave_;
   bool connectionOpened_;
   bool connectionClosed_;
   bool connectionPending_;
+  bool disconnectPending_;
   bool connected_;
   uint64_t retryAtMs_;
 };

@@ -98,14 +98,13 @@ bool NetworkManager::begin(const char* deviceName) {
     }
   }
 
-  const bool panStarted =
-      bluetoothPanManager_.begin(deviceName, config::kPanTargetName);
-  if (!panStarted && config::kPanTargetName[0] != '\0') {
+  const bool panStarted = bluetoothPanManager_.begin(deviceName);
+  if (!panStarted) {
     logging::error("Bluetooth PAN klijent nije moguće pokrenuti.");
   }
   if (!wifiStarted && !panStarted) {
     logging::warning(
-        "Nema valjanog Wi-Fi profila ni Bluetooth PAN ciljnog imena.");
+        "Nije moguće pokrenuti Wi-Fi ni Bluetooth PAN.");
     return false;
   }
   return true;

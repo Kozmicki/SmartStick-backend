@@ -12,31 +12,70 @@
 
 #include "config.h"
 #include "network/PanNetif.h"
+#include "platform/Preferences.h"
 #include "utils/Logger.h"
 
 namespace {
 
-constexpr uint8_t kInquiryLength = 5;
-constexpr uint64_t kDiscoveryRetryDelayMs = 5000;
+constexpr uint64_t kConnectionRetryDelayMs = 5000;
+const char kPreferencesNamespace[] = "smartstick_pan";
+const char kPeerAddressKey[] = "peer_address";
 const char kLogTag[] = "SmartStickPAN";
 
-bool readDeviceName(uint8_t* eir, char* name, uint8_t& nameLength) {
-  if (eir == nullptr) {
+int hexValue(char value) {
+  if (value >= '0' && value <= '9') {
+    return value - '0';
+  }
+  if (value >= 'A' && value <= 'F') {
+    return value - 'A' + 10;
+  }
+  if (value >= 'a' && value <= 'f') {
+    return value - 'a' + 10;
+  }
+  return -1;
+}
+
+bool loadPeerAddress(esp_bd_addr_t peerAddress) {
+  Preferences preferences;
+  if (!preferences.begin(kPreferencesNamespace, true)) {
     return false;
   }
 
-  uint8_t* value = esp_bt_gap_resolve_eir_data(
-      eir, ESP_BT_EIR_TYPE_CMPL_LOCAL_NAME, &nameLength);
-  if (value == nullptr) {
-    value = esp_bt_gap_resolve_eir_data(
-        eir, ESP_BT_EIR_TYPE_SHORT_LOCAL_NAME, &nameLength);
-  }
-  if (value == nullptr || nameLength > ESP_BT_GAP_MAX_BDNAME_LEN) {
+  char encodedAddress[13] = {};
+  const size_t storedLength = preferences.getString(
+      kPeerAddressKey, encodedAddress, sizeof(encodedAddress));
+  preferences.end();
+  if (storedLength == 0 || std::strlen(encodedAddress) != 12) {
     return false;
   }
-  std::memcpy(name, value, nameLength);
-  name[nameLength] = '\0';
+
+  for (size_t index = 0; index < ESP_BD_ADDR_LEN; ++index) {
+    const int high = hexValue(encodedAddress[index * 2]);
+    const int low = hexValue(encodedAddress[index * 2 + 1]);
+    if (high < 0 || low < 0) {
+      return false;
+    }
+    peerAddress[index] = static_cast<uint8_t>((high << 4) | low);
+  }
   return true;
+}
+
+bool savePeerAddress(const esp_bd_addr_t peerAddress) {
+  static const char kHexDigits[] = "0123456789ABCDEF";
+  char encodedAddress[13] = {};
+  for (size_t index = 0; index < ESP_BD_ADDR_LEN; ++index) {
+    encodedAddress[index * 2] = kHexDigits[peerAddress[index] >> 4];
+    encodedAddress[index * 2 + 1] = kHexDigits[peerAddress[index] & 0x0F];
+  }
+
+  Preferences preferences;
+  if (!preferences.begin(kPreferencesNamespace)) {
+    return false;
+  }
+  const bool saved =
+      preferences.putString(kPeerAddressKey, encodedAddress) == 12;
+  preferences.end();
+  return saved;
 }
 
 uint64_t currentTimeMs() {
@@ -53,34 +92,33 @@ BluetoothPanManager* BluetoothPanManager::instance_ = nullptr;
 BluetoothPanManager::BluetoothPanManager()
     : stateMux_(portMUX_INITIALIZER_UNLOCKED),
       localName_{0},
-      targetName_{0},
       peerAddress_{0},
+      activePeerAddress_{0},
+      openedPeerAddress_{0},
       pendingHandle_(ESP_PAN_INVALID_HANDLE),
+      activeHandle_(ESP_PAN_INVALID_HANDLE),
+      closedHandle_(ESP_PAN_INVALID_HANDLE),
+      openedStatus_(ESP_PAN_FAILURE),
       started_(false),
       panInitialized_(false),
-      discoveryPending_(false),
-      discoveryStopped_(false),
-      peerFound_(false),
+      panReady_(false),
+      peerAddressValid_(false),
+      peerAddressNeedsSave_(false),
       connectionOpened_(false),
       connectionClosed_(false),
       connectionPending_(false),
+      disconnectPending_(false),
       connected_(false),
       retryAtMs_(0) {}
 
-bool BluetoothPanManager::begin(const char* localName, const char* targetName) {
-  if (started_ || localName == nullptr || targetName == nullptr ||
-      localName[0] == '\0' || targetName[0] == '\0' ||
-      std::strlen(localName) >= sizeof(localName_) ||
-      std::strlen(targetName) > ESP_BT_GAP_MAX_BDNAME_LEN) {
-    if (targetName == nullptr || targetName[0] == '\0') {
-      logging::warning(
-          "Bluetooth PAN nije pokrenut: nedostaje lokalno konfigurirano ime mobitela.");
-    }
+bool BluetoothPanManager::begin(const char* localName) {
+  if (started_ || localName == nullptr || localName[0] == '\0' ||
+      std::strlen(localName) >= sizeof(localName_)) {
     return false;
   }
 
   std::strncpy(localName_, localName, sizeof(localName_) - 1);
-  std::strncpy(targetName_, targetName, sizeof(targetName_) - 1);
+  peerAddressValid_ = loadPeerAddress(peerAddress_);
   instance_ = this;
 
   esp_err_t result = esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
@@ -147,7 +185,8 @@ bool BluetoothPanManager::begin(const char* localName, const char* targetName) {
   }
 
   started_ = true;
-  logging::info("Bluetooth PANU klijent traži konfigurirani mobitel.");
+  logging::info(
+      "SmartStick je vidljiv u Bluetoothu; odaberi ga na mobitelu za PAN vezu.");
   return true;
 }
 
@@ -157,42 +196,45 @@ void BluetoothPanManager::loop() {
   }
 
   bool initializePan = false;
-  bool startScan = false;
-  bool connectToPeer = false;
   bool openConnection = false;
   bool closeConnection = false;
-  uint16_t handle = ESP_PAN_INVALID_HANDLE;
-  esp_bd_addr_t peerAddress = {};
+  bool persistPeerAddress = false;
+  esp_pan_status_t openedStatus = ESP_PAN_FAILURE;
+  uint16_t openedHandle = ESP_PAN_INVALID_HANDLE;
+  uint16_t closedHandle = ESP_PAN_INVALID_HANDLE;
+  esp_bd_addr_t openedPeerAddress = {};
+  esp_bd_addr_t selectedPeerAddress = {};
+  uint16_t activeHandle = ESP_PAN_INVALID_HANDLE;
+  uint64_t now = currentTimeMs();
 
   portENTER_CRITICAL(&stateMux_);
-  initializePan = panInitialized_;
-  if (discoveryStopped_ && !peerFound_ && !connectionPending_ && !connected_) {
-    discoveryStopped_ = false;
-    discoveryPending_ = true;
-    retryAtMs_ = currentTimeMs() + kDiscoveryRetryDelayMs;
-  }
-  if (peerFound_) {
-    std::memcpy(peerAddress, peerAddress_, sizeof(peerAddress));
-    peerFound_ = false;
-    discoveryPending_ = false;
-    connectToPeer = true;
+  if (panInitialized_) {
+    panInitialized_ = false;
+    initializePan = true;
   }
   if (connectionOpened_) {
     connectionOpened_ = false;
     openConnection = true;
-    handle = pendingHandle_;
-    connectionPending_ = false;
+    openedStatus = openedStatus_;
+    openedHandle = pendingHandle_;
+    std::memcpy(openedPeerAddress, openedPeerAddress_,
+                sizeof(openedPeerAddress));
   }
   if (connectionClosed_) {
     connectionClosed_ = false;
     closeConnection = true;
-    connectionPending_ = false;
+    closedHandle = closedHandle_;
   }
-  if (initializePan && discoveryPending_ && currentTimeMs() >= retryAtMs_) {
-    discoveryPending_ = false;
-    startScan = true;
+  if (peerAddressNeedsSave_) {
+    peerAddressNeedsSave_ = false;
+    persistPeerAddress = true;
+    std::memcpy(selectedPeerAddress, peerAddress_, sizeof(peerAddress_));
   }
   portEXIT_CRITICAL(&stateMux_);
+
+  if (openConnection && closeConnection && openedHandle == closedHandle) {
+    openConnection = false;
+  }
 
   if (initializePan) {
     esp_err_t result = esp_bt_gap_set_device_name(localName_);
@@ -201,10 +243,8 @@ void BluetoothPanManager::loop() {
           ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
     }
     portENTER_CRITICAL(&stateMux_);
-    panInitialized_ = false;
     if (result == ESP_OK) {
-      discoveryPending_ = true;
-      retryAtMs_ = 0;
+      panReady_ = true;
     }
     portEXIT_CRITICAL(&stateMux_);
     if (result != ESP_OK) {
@@ -213,53 +253,126 @@ void BluetoothPanManager::loop() {
     }
   }
 
-  if (connectToPeer) {
-    esp_bt_gap_cancel_discovery();
-    const esp_err_t result =
-        esp_pan_connect(peerAddress, ESP_PAN_ROLE_PANU, ESP_PAN_ROLE_NAP);
-    if (result != ESP_OK) {
-      ESP_LOGW(kLogTag, "Bluetooth PAN povezivanje nije uspjelo: %s",
-               esp_err_to_name(result));
-      portENTER_CRITICAL(&stateMux_);
-      discoveryPending_ = true;
-      retryAtMs_ = currentTimeMs() + kDiscoveryRetryDelayMs;
-      portEXIT_CRITICAL(&stateMux_);
-    } else {
-      portENTER_CRITICAL(&stateMux_);
-      connectionPending_ = true;
-      portEXIT_CRITICAL(&stateMux_);
-      logging::info("Traži se Bluetooth PAN veza s mobitelom.");
-    }
-  }
-
-  if (openConnection) {
-    pan::setConnected(handle);
-    portENTER_CRITICAL(&stateMux_);
-    connected_ = true;
-    portEXIT_CRITICAL(&stateMux_);
-    logging::info("Bluetooth PAN veza je uspostavljena; čeka se IP adresa.");
+  if (persistPeerAddress && !savePeerAddress(selectedPeerAddress)) {
+    logging::error(
+        "Odabrani Bluetooth mobitel nije moguće spremiti u NVS.");
   }
 
   if (closeConnection) {
-    pan::setDisconnected();
+    bool wasConnected = false;
+    bool selectedPeerChanged = false;
     portENTER_CRITICAL(&stateMux_);
+    wasConnected = connected_;
+    selectedPeerChanged = peerAddressValid_ &&
+        std::memcmp(activePeerAddress_, peerAddress_,
+                    sizeof(activePeerAddress_)) != 0;
     connected_ = false;
-    discoveryPending_ = true;
-    retryAtMs_ = currentTimeMs() + kDiscoveryRetryDelayMs;
+    connectionPending_ = false;
+    disconnectPending_ = false;
+    activeHandle_ = ESP_PAN_INVALID_HANDLE;
+    if (peerAddressValid_) {
+      retryAtMs_ = selectedPeerChanged ? now : now + kConnectionRetryDelayMs;
+    }
     portEXIT_CRITICAL(&stateMux_);
+    if (wasConnected) {
+      pan::setDisconnected();
+    }
     logging::warning("Bluetooth PAN veza je prekinuta.");
   }
 
-  if (startScan) {
-    const esp_err_t result = esp_bt_gap_start_discovery(
-        ESP_BT_INQ_MODE_GENERAL_INQUIRY, kInquiryLength, 0);
-    if (result != ESP_OK) {
-      ESP_LOGW(kLogTag, "Bluetooth uređaja nije moguće pretražiti: %s",
-               esp_err_to_name(result));
+  if (openConnection) {
+    if (openedStatus == ESP_PAN_SUCCESS) {
+      bool selectedPeerMatches = false;
       portENTER_CRITICAL(&stateMux_);
-      discoveryPending_ = true;
-      retryAtMs_ = currentTimeMs() + kDiscoveryRetryDelayMs;
+      selectedPeerMatches = peerAddressValid_ &&
+          std::memcmp(openedPeerAddress, peerAddress_,
+                      sizeof(peerAddress_)) == 0;
+      if (selectedPeerMatches) {
+        connectionPending_ = false;
+        connected_ = true;
+        disconnectPending_ = false;
+        activeHandle_ = openedHandle;
+        std::memcpy(activePeerAddress_, openedPeerAddress,
+                    sizeof(activePeerAddress_));
+      } else {
+        connectionPending_ = false;
+        connected_ = true;
+        disconnectPending_ = true;
+        activeHandle_ = openedHandle;
+        std::memcpy(activePeerAddress_, openedPeerAddress,
+                    sizeof(activePeerAddress_));
+      }
       portEXIT_CRITICAL(&stateMux_);
+
+      if (selectedPeerMatches) {
+        pan::setConnected(openedHandle);
+        logging::info(
+            "PAN veza s odabranim mobitelom je uspostavljena; čeka se IP adresa.");
+      } else {
+        const esp_err_t result = esp_pan_disconnect(openedHandle);
+        if (result != ESP_OK) {
+          portENTER_CRITICAL(&stateMux_);
+          disconnectPending_ = false;
+          retryAtMs_ = now + kConnectionRetryDelayMs;
+          portEXIT_CRITICAL(&stateMux_);
+          ESP_LOGE(kLogTag, "Neželjenu PAN vezu nije moguće prekinuti: %s",
+                   esp_err_to_name(result));
+        }
+      }
+    } else {
+      portENTER_CRITICAL(&stateMux_);
+      connectionPending_ = false;
+      disconnectPending_ = false;
+      retryAtMs_ = now + kConnectionRetryDelayMs;
+      portEXIT_CRITICAL(&stateMux_);
+      logging::warning(
+          "Odabrani mobitel nije prihvatio Bluetooth PAN vezu; slijedi ponovni pokušaj.");
+    }
+  }
+
+  bool disconnectActive = false;
+  bool connectToPeer = false;
+  portENTER_CRITICAL(&stateMux_);
+  if (connected_ && peerAddressValid_ && !disconnectPending_ &&
+      std::memcmp(activePeerAddress_, peerAddress_,
+                  sizeof(activePeerAddress_)) != 0 &&
+      now >= retryAtMs_) {
+    disconnectPending_ = true;
+    activeHandle = activeHandle_;
+    disconnectActive = true;
+  } else if (panReady_ && peerAddressValid_ && !connected_ &&
+             !connectionPending_ && !disconnectPending_ &&
+             now >= retryAtMs_) {
+    std::memcpy(selectedPeerAddress, peerAddress_, sizeof(peerAddress_));
+    connectionPending_ = true;
+    connectToPeer = true;
+  }
+  portEXIT_CRITICAL(&stateMux_);
+
+  if (disconnectActive) {
+    const esp_err_t result = esp_pan_disconnect(activeHandle);
+    if (result != ESP_OK) {
+      portENTER_CRITICAL(&stateMux_);
+      disconnectPending_ = false;
+      retryAtMs_ = now + kConnectionRetryDelayMs;
+      portEXIT_CRITICAL(&stateMux_);
+      ESP_LOGE(kLogTag, "Vezu s prethodnim mobitelom nije moguće prekinuti: %s",
+               esp_err_to_name(result));
+    }
+  }
+
+  if (connectToPeer) {
+    const esp_err_t result = esp_pan_connect(
+        selectedPeerAddress, ESP_PAN_ROLE_PANU, ESP_PAN_ROLE_NAP);
+    if (result != ESP_OK) {
+      portENTER_CRITICAL(&stateMux_);
+      connectionPending_ = false;
+      retryAtMs_ = now + kConnectionRetryDelayMs;
+      portEXIT_CRITICAL(&stateMux_);
+      ESP_LOGW(kLogTag, "Bluetooth PAN povezivanje nije uspjelo: %s",
+               esp_err_to_name(result));
+    } else {
+      logging::info("Povezujem se s mobitelom koji je odabrao SmartStick.");
     }
   }
 }
@@ -295,54 +408,35 @@ void BluetoothPanManager::panCallback(esp_pan_cb_event_t event,
 
 void BluetoothPanManager::processGapEvent(
     esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t* parameter) {
-  if (event == ESP_BT_GAP_DISC_RES_EVT) {
-    for (int index = 0; index < parameter->disc_res.num_prop; ++index) {
-      if (parameter->disc_res.prop[index].type != ESP_BT_GAP_DEV_PROP_EIR) {
-        continue;
-      }
-
-      char discoveredName[ESP_BT_GAP_MAX_BDNAME_LEN + 1] = {};
-      uint8_t discoveredNameLength = 0;
-      if (!readDeviceName(
-              static_cast<uint8_t*>(parameter->disc_res.prop[index].val),
-              discoveredName, discoveredNameLength) ||
-          discoveredNameLength != std::strlen(targetName_) ||
-          std::memcmp(discoveredName, targetName_, discoveredNameLength) != 0) {
-        continue;
-      }
-
-      portENTER_CRITICAL(&stateMux_);
-      if (!peerFound_ && !connectionPending_ && !connected_) {
-        std::memcpy(peerAddress_, parameter->disc_res.bda, sizeof(peerAddress_));
-        peerFound_ = true;
-      }
-      portEXIT_CRITICAL(&stateMux_);
+  if (event == ESP_BT_GAP_AUTH_CMPL_EVT) {
+    if (parameter->auth_cmpl.stat != ESP_BT_STATUS_SUCCESS) {
+      logging::warning("Bluetooth uparivanje s odabranim mobitelom nije uspjelo.");
       return;
     }
-    return;
-  }
 
-  if (event == ESP_BT_GAP_DISC_STATE_CHANGED_EVT &&
-      parameter->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STOPPED) {
     portENTER_CRITICAL(&stateMux_);
-    discoveryStopped_ = true;
+    if (!peerAddressValid_ ||
+        std::memcmp(peerAddress_, parameter->auth_cmpl.bda,
+                    sizeof(peerAddress_)) != 0) {
+      std::memcpy(peerAddress_, parameter->auth_cmpl.bda,
+                  sizeof(peerAddress_));
+      peerAddressValid_ = true;
+      peerAddressNeedsSave_ = true;
+      retryAtMs_ = 0;
+    }
     portEXIT_CRITICAL(&stateMux_);
+    logging::info("Bluetooth uparivanje s odabranim mobitelom je uspješno.");
     return;
   }
 
   if (event == ESP_BT_GAP_CFM_REQ_EVT) {
-    portENTER_CRITICAL(&stateMux_);
-    const bool expectedPeer =
-        std::memcmp(parameter->cfm_req.bda, peerAddress_,
-                    sizeof(peerAddress_)) == 0;
-    portEXIT_CRITICAL(&stateMux_);
-    const esp_err_t result = esp_bt_gap_ssp_confirm_reply(
-        parameter->cfm_req.bda, expectedPeer);
+    const esp_err_t result =
+        esp_bt_gap_ssp_confirm_reply(parameter->cfm_req.bda, true);
     if (result != ESP_OK) {
       ESP_LOGW(kLogTag, "Bluetooth SSP potvrda nije poslana: %s",
                esp_err_to_name(result));
-    } else if (!expectedPeer) {
-      ESP_LOGW(kLogTag, "Odbijen Bluetooth SSP zahtjev nepoznatog uređaja.");
+    } else {
+      logging::info("Prihvaćen zahtjev za uparivanje koji je pokrenuo mobitel.");
     }
     return;
   }
@@ -370,25 +464,22 @@ void BluetoothPanManager::processPanEvent(
 
     case ESP_PAN_OPEN_EVT:
       portENTER_CRITICAL(&stateMux_);
-      if (parameter->open.status == ESP_PAN_SUCCESS) {
-        pendingHandle_ = parameter->open.handle;
-        connectionOpened_ = true;
-        discoveryPending_ = false;
-        discoveryStopped_ = false;
-      } else {
-        connectionPending_ = false;
-        discoveryPending_ = true;
-        retryAtMs_ = currentTimeMs() + kDiscoveryRetryDelayMs;
-      }
+      pendingHandle_ = parameter->open.handle;
+      openedStatus_ = parameter->open.status;
+      std::memcpy(openedPeerAddress_, parameter->open.remote_bda,
+                  sizeof(openedPeerAddress_));
+      connectionOpened_ = true;
       portEXIT_CRITICAL(&stateMux_);
       if (parameter->open.status != ESP_PAN_SUCCESS) {
-        logging::warning("Mobitel nije prihvatio Bluetooth PAN vezu.");
+        logging::warning(
+            "Odabrani mobitel nije prihvatio Bluetooth PAN vezu.");
       }
       break;
 
     case ESP_PAN_CLOSE_EVT:
       portENTER_CRITICAL(&stateMux_);
       connectionClosed_ = true;
+      closedHandle_ = parameter->close.handle;
       portEXIT_CRITICAL(&stateMux_);
       break;
 
