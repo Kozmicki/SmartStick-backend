@@ -53,7 +53,23 @@ Za integracijsku provjeru backend telemetrije postaviti `TEST_MONGODB_URI` na za
 
 ## Faza 5 – navigacijska ruta s backendom
 
-Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u MongoDB-u. Uređaj ovlašten svojim tokenom može dohvatiti najnoviju neisteklu planiranu rutu za dodijeljenu osobu putem `GET /api/device/navigation/active`; odgovor sadrži identifikator sesije, polazište, odredište i provjerenu geometriju rute, a `session: null` znači da trenutačno nema aktivne rute. Odgovor se ne sprema lokalno na ESP32; backend je izvor trajno pohranjene sesije i rute.
+Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u MongoDB-u. Uređaj ovlašten svojim tokenom može dohvatiti najnoviju neisteklu planiranu rutu za dodijeljenu osobu putem `GET /api/device/navigation/active`; odgovor sadrži identifikator sesije, polazište, odredište i provjerenu geometriju rute, a `session: null` znači da trenutačno nema aktivne rute. Geometrija se ne zapisuje u trajnu pohranu ESP32; tijekom Faze 6 uređaj drži ograničenu kopiju samo u RAM-u, dok backend ostaje izvor trajno pohranjene sesije i rute.
+
+## Faza 6 – navigacija i odstupanje
+
+`BackendClient` svakih 30 sekundi dohvaća aktivnu sesiju, a `RouteManager` prihvaća samo valjanu sesiju i najviše 512 točaka te rutu drži privremeno u RAM-u. Backend sažima geometriju rute za uređaj uz najveće odstupanje 20 metara; ako rutu nije moguće sigurno svesti na ograničenje, zahtjev se odbija umjesto da se tiho odrežu točke. `DeviationDetector` računa najkraću udaljenost do segmenata rute i stranu odstupanja gledano u smjeru kretanja. Mrtva zona iznosi najmanje 5 metara, odnosno više ako je GPS prijavio veću neizvjesnost. `GpsFilter` koristi eksponencijalno zaglađivanje s faktorom 0,35 i odbacuje nevaljane točke te točke s točnošću lošijom od 100 metara.
+
+Backend testovi rute i aktivne sesije pokreću se iz korijena repozitorija naredbom `TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integration.test.js`; geometrija rute ima i testove koji ne trebaju bazu.
+
+Host testovi navigacije pokreću se iz direktorija `SmartStick-Firmware/`:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
+  src/gps/GpsFilter.cpp src/navigation/RouteManager.cpp \
+  src/navigation/DeviationDetector.cpp test/host/test_navigation.cpp \
+  -o /tmp/smartstick_navigation_test
+/tmp/smartstick_navigation_test
+```
 
 ## Struktura
 
@@ -72,24 +88,37 @@ SmartStick-Firmware/
 │   ├── config.h
 │   ├── pins.h
 │   └── secrets.example.h
-└── src/
+├── src/
     ├── identity/
     │   ├── DeviceIdentity.cpp
     │   └── DeviceIdentity.h
     ├── gps/
+    │   ├── GpsFilter.cpp
+    │   ├── GpsFilter.h
     │   ├── GPSManager.cpp
     │   ├── GPSManager.h
     │   ├── GPSSimulator.cpp
     │   └── GPSSimulator.h
+    ├── navigation/
+    │   ├── DeviationDetector.cpp
+    │   ├── DeviationDetector.h
+    │   ├── RouteManager.cpp
+    │   └── RouteManager.h
     ├── network/
     │   ├── BackendClient.cpp
     │   ├── BackendClient.h
     │   ├── NetworkManager.cpp
     │   └── NetworkManager.h
     ├── main.cpp
-    └── utils/
+    ├── utils/
         ├── Logger.cpp
         └── Logger.h
+└── test/
+│   └── host/
+│       ├── test_device_identity.cpp
+│       ├── test_gps_simulator.cpp
+│       ├── test_navigation.cpp
+│       └── test_private_ipv4.cpp
 ```
 
 Predložena modularna struktura budućih faza:
@@ -121,7 +150,7 @@ Konfiguracija koristi PlatformIO ploču `esp32dev` i Arduino framework. Platform
 - `framework = arduino`
 - Serial Monitor na 115200 baud
 
-Firmware ne dodaje vanjske biblioteke. Faza 2 koristi ugrađene Arduino-ESP32 `Preferences` (NVS), `esp_read_mac` i `esp_fill_random`. Faza 3 koristi ugrađene `WiFi` i `HTTPClient`.
+`lib_deps` dodaje ArduinoJson 7.4.2 za parsiranje ograničenog odgovora aktivne rute. Faza 2 koristi ugrađene Arduino-ESP32 `Preferences` (NVS), `esp_read_mac` i `esp_fill_random`; Faze 3–5 koriste ugrađene `WiFi` i `HTTPClient`.
 
 ## Instalacija i testiranje
 

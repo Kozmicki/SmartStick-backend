@@ -7,7 +7,7 @@ const User = require('../models/user');
 const UserPersonAccess = require('../models/user-person-access');
 const Consent = require('../models/consent');
 const { NavigationSession } = require('../models/navigation-session');
-const { validPoint, validRoute } = require('../services/navigation-providers');
+const { validPoint, validRoute, simplifyRouteForDevice } = require('../services/navigation-providers');
 const { checkNavigationArrivals, checkNavigationDepartures } = require('../services/navigation-arrivals');
 const { requireDeviceAuth } = require('../middleware/device-auth');
 
@@ -134,6 +134,8 @@ function createDeviceTelemetryRouter(realtime) {
         !validRoute(session.route)) {
       return res.status(502).json({ poruka: 'Pohranjena aktivna navigacijska ruta nije valjana.' });
     }
+    const route = simplifyRouteForDevice(session.route);
+    if (!route) return res.status(422).json({ poruka: 'Ruta je previše složena za siguran prijenos na uređaj.' });
 
     return res.json({
       session: {
@@ -141,7 +143,7 @@ function createDeviceTelemetryRouter(realtime) {
         status: session.status,
         origin: session.origin,
         destination: session.destination,
-        route: session.route,
+        route,
         createdAt: session.createdAt
       }
     });

@@ -2,9 +2,12 @@
 #include <stdio.h>
 
 #include "config.h"
+#include "gps/GpsFilter.h"
 #include "gps/GPSManager.h"
 #include "gps/GPSSimulator.h"
 #include "identity/DeviceIdentity.h"
+#include "navigation/DeviationDetector.h"
+#include "navigation/RouteManager.h"
 #include "network/BackendClient.h"
 #include "network/NetworkManager.h"
 #include "utils/Logger.h"
@@ -21,6 +24,12 @@ smartstick::gps::GPSSimulator gpsSimulator(
     smartstick::config::kGpsSimulationIntervalMs,
     smartstick::config::kGpsSimulationAccuracyMeters);
 smartstick::gps::GPSManager gpsManager(gpsSimulator);
+smartstick::gps::GpsFilter gpsFilter(
+    smartstick::config::kGpsFilterSmoothingFactor,
+    smartstick::config::kGpsFilterMaximumAccuracyMeters);
+smartstick::navigation::RouteManager routeManager;
+smartstick::navigation::DeviationDetector deviationDetector(
+    smartstick::config::kRouteDeviationDeadZoneMeters);
 smartstick::network::NetworkManager networkManager;
 smartstick::network::BackendClient backendClient(networkManager);
 bool identityReady = false;
@@ -40,7 +49,7 @@ void setup() {
   smartstick::logging::info("POKRETANJE SMARTSTICK UREĐAJA");
   smartstick::logging::info("Ciljna pločica: ESP32-WROOM-32");
   smartstick::logging::info("Verzija firmwarea: " SMARTSTICK_FIRMWARE_VERSION);
-  smartstick::logging::info("Faza 3: pokretanje mrežne komunikacije.");
+  smartstick::logging::info("Faza 6: pokretanje navigacije i mrežne komunikacije.");
   identityReady = deviceIdentity.begin();
   if (identityReady) {
     char identityLine[64];
@@ -53,7 +62,7 @@ void setup() {
   }
   networkConfigured = networkManager.begin();
   backendConfigured = backendClient.begin();
-  smartstick::logging::info("GPS: simulacija je spremna za test telemetrije.");
+  smartstick::logging::info("Navigacija: upravitelj rute, GPS filtar i detektor odstupanja su spremni.");
   smartstick::logging::info("Mikrofon i vibro motori: nisu aktivni.");
   smartstick::logging::info("GPIO pinovi ostaju neodabrani do potvrde stvarnog ožičenja.");
 }
@@ -61,7 +70,13 @@ void setup() {
 void loop() {
   static unsigned long lastStatusAt = 0;
   static unsigned long lastBackendCheckAt = 0;
+  static unsigned long lastRouteFetchAt = 0;
   static bool backendCheckAttempted = false;
+  static bool routeFetchAttempted = false;
+  static unsigned long lastDeviationLogAt = 0;
+  static bool deviationWasReported = false;
+  static smartstick::navigation::DeviationSide lastDeviationSide =
+      smartstick::navigation::DeviationSide::OnRoute;
   const unsigned long now = millis();
 
   networkManager.loop();
@@ -77,6 +92,14 @@ void loop() {
     backendConnected = backendClient.checkConnection();
   }
 
+  if (backendConnected &&
+      (!routeFetchAttempted ||
+       now - lastRouteFetchAt >= smartstick::config::kNavigationRouteCheckIntervalMs)) {
+    routeFetchAttempted = true;
+    lastRouteFetchAt = now;
+    backendClient.fetchActiveRoute(routeManager);
+  }
+
   if (backendConnected && !gpsSimulationStartAttempted) {
     gpsSimulationStartAttempted = true;
     gpsSimulationStarted = gpsManager.begin();
@@ -90,6 +113,42 @@ void loop() {
   if (backendConnected && gpsSimulationStarted) {
     smartstick::gps::GpsFix fix = {};
     if (gpsManager.poll(fix)) {
+      smartstick::gps::GpsFix filteredFix = {};
+      if (gpsFilter.update(fix, filteredFix) && routeManager.hasActiveRoute()) {
+        smartstick::navigation::DeviationResult deviation = {};
+        if (deviationDetector.evaluate(filteredFix, routeManager, deviation)) {
+          if (deviation.outsideDeadZone) {
+            const bool sideChanged = deviation.side != lastDeviationSide;
+            if (!deviationWasReported || sideChanged ||
+                now - lastDeviationLogAt >= smartstick::config::kStatusIntervalMs) {
+              const char* side = deviation.side == smartstick::navigation::DeviationSide::Left
+                  ? "lijevo"
+                  : deviation.side == smartstick::navigation::DeviationSide::Right
+                      ? "desno"
+                      : "nepoznata strana";
+              const char* source = fix.source == smartstick::gps::GpsFixSource::Simulation
+                  ? "SIMULACIJA GPS"
+                  : "GPS";
+              char deviationLine[128];
+              snprintf(deviationLine, sizeof(deviationLine),
+                  "%s: odstupanje od aktivne rute %.1f m, %s.",
+                  source, deviation.distanceMeters, side);
+              smartstick::logging::warning(deviationLine);
+              lastDeviationLogAt = now;
+            }
+            deviationWasReported = true;
+            lastDeviationSide = deviation.side;
+          } else if (deviationWasReported) {
+            smartstick::logging::info("Lokacija se vratila unutar mrtve zone rute.");
+            deviationWasReported = false;
+            lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
+          }
+        }
+      } else if (!routeManager.hasActiveRoute()) {
+        deviationWasReported = false;
+        lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
+      }
+
       if (backendClient.sendLocation(fix)) {
         char locationLine[128];
         snprintf(locationLine, sizeof(locationLine),

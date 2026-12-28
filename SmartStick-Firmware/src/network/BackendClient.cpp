@@ -1,5 +1,6 @@
 #include "BackendClient.h"
 
+#include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFiClient.h>
 
@@ -14,7 +15,11 @@
 namespace {
 
 const char kDeviceStatusPath[] = "/api/device/status";
+const char kDeviceActiveRoutePath[] = "/api/device/navigation/active";
 const size_t kDeviceTokenLength = 43;
+const size_t kMaximumNavigationResponseBytes = 65536;
+smartstick::navigation::RoutePoint routePointBuffer[
+    smartstick::navigation::RouteManager::kMaxRoutePoints];
 
 bool isValidDeviceToken(const char* token) {
   if (token == nullptr || strlen(token) != kDeviceTokenLength) {
@@ -74,6 +79,88 @@ bool validFix(const smartstick::gps::GpsFix& fix) {
       fix.headingDegrees <= 360.0;
 }
 
+bool readJsonNumber(JsonVariantConst value, double& number) {
+  if (!value.is<double>() && !value.is<long>() && !value.is<unsigned long>()) {
+    return false;
+  }
+  number = value.as<double>();
+  return std::isfinite(number);
+}
+
+bool readRoutePoint(JsonVariantConst value, smartstick::navigation::RoutePoint& point) {
+  if (!value.is<JsonObjectConst>()) {
+    return false;
+  }
+  const JsonObjectConst object = value.as<JsonObjectConst>();
+  if (object.size() != 2 ||
+      !readJsonNumber(object["latitude"], point.latitude) ||
+      !readJsonNumber(object["longitude"], point.longitude)) {
+    return false;
+  }
+  return point.latitude >= -90.0 && point.latitude <= 90.0 &&
+      point.longitude >= -180.0 && point.longitude <= 180.0;
+}
+
+bool hasSessionField(JsonObjectConst response) {
+  for (const JsonPairConst field : response) {
+    if (strcmp(field.key().c_str(), "session") == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void clearRoutePointBuffer() {
+  for (size_t index = 0;
+       index < smartstick::navigation::RouteManager::kMaxRoutePoints; ++index) {
+    routePointBuffer[index] = {0.0, 0.0};
+  }
+}
+
+bool validDeviceRoute(JsonVariantConst session, size_t& pointCount) {
+  if (!session.is<JsonObjectConst>()) {
+    return false;
+  }
+  const char* status = session["status"] | "";
+  const char* sessionId = session["id"] | "";
+  const char* destinationLabel = session["destination"]["label"] | "";
+  const JsonVariantConst route = session["route"];
+  if (strcmp(status, "planned") != 0 || strlen(sessionId) != 24 ||
+      destinationLabel[0] == '\0' ||
+      !route.is<JsonObjectConst>()) {
+    return false;
+  }
+
+  const char* calculatedAt = route["calculatedAt"] | "";
+  double distanceMeters = 0.0;
+  double durationSeconds = 0.0;
+  if (strlen(calculatedAt) < 20 ||
+      !readJsonNumber(route["distanceMeters"], distanceMeters) ||
+      distanceMeters < 0.0 || distanceMeters > 100000000.0 ||
+      !readJsonNumber(route["durationSeconds"], durationSeconds) ||
+      durationSeconds < 0.0 || durationSeconds > 31536000.0) {
+    return false;
+  }
+
+  const JsonArrayConst points = route["points"].as<JsonArrayConst>();
+  pointCount = points.size();
+  if (pointCount < 2 || pointCount > smartstick::navigation::RouteManager::kMaxRoutePoints) {
+    return false;
+  }
+
+  size_t index = 0;
+  for (const JsonVariantConst point : points) {
+    if (!readRoutePoint(point, routePointBuffer[index])) {
+      return false;
+    }
+    ++index;
+  }
+
+  smartstick::navigation::RoutePoint ignoredPoint = {};
+  return readRoutePoint(session["origin"]["point"], ignoredPoint) &&
+      readRoutePoint(session["destination"]["point"], ignoredPoint);
+}
+
 }
 
 namespace smartstick {
@@ -129,6 +216,81 @@ bool BackendClient::checkConnection() {
   }
   logging::warning(errorMessage);
   return false;
+}
+
+bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager) {
+  if (!configured_ || !networkManager_.isConnected()) {
+    return false;
+  }
+
+  WiFiClient client;
+  HTTPClient http;
+  if (!beginDeviceRequest(http, client, kDeviceActiveRoutePath)) {
+    logging::error("Nije moguće pokrenuti dohvat aktivne navigacijske rute.");
+    return false;
+  }
+
+  const int responseCode = http.GET();
+  if (responseCode != HTTP_CODE_OK) {
+    http.end();
+    char errorMessage[96];
+    snprintf(errorMessage, sizeof(errorMessage),
+        "Dohvat aktivne rute nije uspio; HTTP rezultat: %d.", responseCode);
+    logging::warning(errorMessage);
+    return false;
+  }
+
+  const int responseLength = http.getSize();
+  if (responseLength < 0 ||
+      static_cast<size_t>(responseLength) > kMaximumNavigationResponseBytes) {
+    http.end();
+    logging::error("Odgovor aktivne rute nema valjanu ili sigurnu duljinu.");
+    return false;
+  }
+
+  JsonDocument document;
+  const DeserializationError parseError = deserializeJson(document, http.getStream());
+  http.end();
+  if (parseError || !document.is<JsonObjectConst>()) {
+    logging::error("Odgovor aktivne rute nije valjan JSON zapis.");
+    return false;
+  }
+
+  const JsonObjectConst response = document.as<JsonObjectConst>();
+  if (!hasSessionField(response)) {
+    logging::error("Odgovoru aktivne rute nedostaje navigacijska sesija.");
+    return false;
+  }
+
+  const JsonVariantConst session = response["session"];
+  if (session.isNull()) {
+    clearRoutePointBuffer();
+    const bool routeWasActive = routeManager.hasActiveRoute();
+    routeManager.clear();
+    if (routeWasActive) {
+      logging::info("Backend nema aktivnu navigacijsku rutu; lokalni RAM zapis je obrisan.");
+    }
+    return true;
+  }
+
+  size_t pointCount = 0;
+  const char* sessionId = session["id"] | "";
+  if (!validDeviceRoute(session, pointCount)) {
+    clearRoutePointBuffer();
+    logging::error("Aktivna ruta ili njezina navigacijska sesija nisu valjane.");
+    return false;
+  }
+
+  const bool routeSaved = routeManager.setActiveRoute(
+      sessionId, routePointBuffer, pointCount);
+  clearRoutePointBuffer();
+  if (!routeSaved) {
+    logging::error("Aktivna ruta ili njezina navigacijska sesija nisu valjane.");
+    return false;
+  }
+
+  logging::info("Aktivna navigacijska ruta privremeno je učitana u RAM.");
+  return true;
 }
 
 bool BackendClient::sendLocation(const gps::GpsFix& fix) {

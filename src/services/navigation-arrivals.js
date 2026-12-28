@@ -2,6 +2,7 @@ const Notification = require('../models/notification');
 const { NavigationSession, RETENTION_MS } = require('../models/navigation-session');
 const Device = require('../models/device');
 const Person = require('../models/person');
+const { distanceToSegmentMeters } = require('./navigation-geometry');
 
 const ARRIVAL_RADIUS_METERS = 50;
 const DEPARTURE_DISTANCE_METERS = 20;
@@ -16,20 +17,6 @@ function distanceMeters(from, to) {
   const haversine = Math.sin(latitudeDifference / 2) ** 2 +
     Math.cos(fromLatitude) * Math.cos(toLatitude) * Math.sin(longitudeDifference / 2) ** 2;
   return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
-}
-
-function distanceToSegmentMeters(point, from, to) {
-  const latitudeScale = 111320;
-  const longitudeScale = latitudeScale * Math.cos(point.latitude * Math.PI / 180);
-  const fromX = (from.longitude - point.longitude) * longitudeScale;
-  const fromY = (from.latitude - point.latitude) * latitudeScale;
-  const segmentX = (to.longitude - from.longitude) * longitudeScale;
-  const segmentY = (to.latitude - from.latitude) * latitudeScale;
-  const segmentLengthSquared = segmentX ** 2 + segmentY ** 2;
-  const fraction = segmentLengthSquared
-    ? Math.max(0, Math.min(1, -(fromX * segmentX + fromY * segmentY) / segmentLengthSquared))
-    : 0;
-  return Math.hypot(fromX + fraction * segmentX, fromY + fraction * segmentY);
 }
 
 async function getNotificationContext(location) {
