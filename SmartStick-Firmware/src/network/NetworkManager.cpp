@@ -159,6 +159,9 @@ void NetworkManager::loop() {
   }
 
   const bool panConnected = bluetoothPanManager_.isConnected();
+  if (!wasPanConnected_ && panConnected) {
+    logging::info("Bluetooth PAN je dobio IP adresu.");
+  }
   if (wasPanConnected_ && !panConnected && wifiConnected_ &&
       esp_netif_set_default_netif(wifiNetif_) != ESP_OK) {
     logging::error("Wi-Fi sučelje nije postavljeno nakon prekida PAN veze.");

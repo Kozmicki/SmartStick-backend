@@ -9,6 +9,9 @@
 #if __has_include("secrets.h")
 #include "secrets.h"
 #endif
+#if __has_include("pan_target.local.h")
+#include "pan_target.local.h"
+#endif
 #endif
 
 #ifndef SMARTSTICK_WIFI_PRIMARY_SSID
@@ -37,6 +40,10 @@
 
 #ifndef SMARTSTICK_DEVICE_TOKEN
 #define SMARTSTICK_DEVICE_TOKEN ""
+#endif
+
+#ifndef SMARTSTICK_PAN_TARGET_NAME
+#define SMARTSTICK_PAN_TARGET_NAME ""
 #endif
 
 #ifndef SMARTSTICK_VIBRATION_SIMULATION
@@ -84,6 +91,7 @@ constexpr char kHotspotWifiPassword[] = SMARTSTICK_WIFI_HOTSPOT_PASSWORD;
 constexpr char kBackendHost[] = SMARTSTICK_BACKEND_HOST;
 constexpr unsigned int kBackendPort = SMARTSTICK_BACKEND_PORT;
 constexpr char kDeviceToken[] = SMARTSTICK_DEVICE_TOKEN;
+constexpr char kPanTargetName[] = SMARTSTICK_PAN_TARGET_NAME;
 
 }
 }

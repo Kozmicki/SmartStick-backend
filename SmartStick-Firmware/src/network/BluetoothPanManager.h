@@ -33,6 +33,7 @@ class BluetoothPanManager {
   static BluetoothPanManager* instance_;
   mutable portMUX_TYPE stateMux_;
   char localName_[32];
+  char targetName_[ESP_BT_GAP_MAX_BDNAME_LEN + 1];
   esp_bd_addr_t peerAddress_;
   esp_bd_addr_t activePeerAddress_;
   esp_bd_addr_t openedPeerAddress_;
@@ -45,6 +46,8 @@ class BluetoothPanManager {
   bool panReady_;
   bool peerAddressValid_;
   bool peerAddressNeedsSave_;
+  bool discoveryActive_;
+  bool discoveryCancelRequested_;
   bool connectionOpened_;
   bool connectionClosed_;
   bool connectionPending_;

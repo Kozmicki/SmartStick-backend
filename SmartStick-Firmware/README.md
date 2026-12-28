@@ -18,7 +18,9 @@ Host test koristi lažnu NVS pohranu za provjeru formata, različitosti, ponovno
 
 ## Faza 3 – mrežna komunikacija
 
-`NetworkManager` može koristiti Wi-Fi postaju (STA) ili Bluetooth PANU klijent. SmartStick je vidljiv na Bluetooth popisu; uključi Bluetooth tethering na željenom mobitelu pa odaberi `SmartStick` uz šesteroznamenkasti nastavak i prihvati uparivanje. Mobitel postaje odabrani PAN uređaj. ESP32 sprema posljednji odabrani uređaj u NVS i spaja se na njega kao PANU klijent; uparivanje s drugim mobitelom mijenja odabrani uređaj. PAN koristi DHCP preko BNEP-a; Wi-Fi profili ostaju rezervna veza. Bluetooth uređaj i Wi-Fi STA hostname dobivaju naziv `SmartStick` uz prvih šest znakova serijskog broja. Wi-Fi naziv je hostname mrežnog sučelja, a ne SSID pristupne točke.
+`NetworkManager` može koristiti Wi-Fi postaju (STA) ili Bluetooth PANU klijent. Ako je konfiguriran `SMARTSTICK_PAN_TARGET_NAME`, SmartStick traži Bluetooth uređaj čiji se puni naziv točno podudara i pokušava se spojiti na njega kao PANU klijent. Uspješno uparenu adresu sprema uz naziv u NVS za ponovno povezivanje. Naziv se može postaviti u `include/secrets.h`; lokalna ignorirana datoteka `include/pan_target.local.h` može ga nadjačati. Nakon promjene naziva potreban je novi build i upload. Ako naziv nije zadan, uređaj čeka uparivanje koje je pokrenuo mobitel i pamti posljednji upareni uređaj. Vidljivost SmartSticka u Bluetooth postavkama iPhonea nije zajamčena.
+
+Za iPhone uključiti Osobni hotspot i opciju dopuštanja drugim korisnicima, uključiti Bluetooth te tijekom traženja i uparivanja ostati na zaslonu Bluetooth postavki. Potvrditi zahtjev za uparivanje ako se pojavi. PAN povezivanje, dodjela IP adrese i ponovno povezivanje provjereni su s jednim iPhoneom; pristup internetu nije provjeren. Uparivanje samo po sebi ne jamči tethering. PAN koristi DHCP preko BNEP-a; Wi-Fi profili ostaju rezervna veza. Bluetooth naziv i Wi-Fi STA hostname dobivaju `SmartStick` uz prvih šest znakova serijskog broja. Wi-Fi hostname nije SSID pristupne točke.
 
 PlatformIO je konfiguriran na fiksni ESP-IDF commit `6b6da3bcfd20af7c58b3285aa05753072ff02615`; za ručnu instalaciju ESP-IDF-a preuzeti taj commit, pokrenuti `install.sh esp32`, zatim `export.sh`. Build i upload naredbe iz direktorija firmwarea su `pio run` i `pio run -t upload`.
 
@@ -28,7 +30,7 @@ Vjerodajnice se ne spremaju u Git. Kopirati `include/secrets.example.h` u ignori
 
 - primarni Wi-Fi SSID i lozinku;
 - po želji SSID i lozinku mobilnog hotspota kao zamjensku mrežu;
-- za PAN internet uključiti Bluetooth tethering na mobitelu koji odabere SmartStick;
+- za PAN internet po želji postaviti točan Bluetooth naziv mobitela i uključiti njegov hotspot ili Bluetooth tethering;
 - privatnu IPv4 adresu računala na kojem radi backend, port (zadano `3000`) i token uređaja.
 
 Poslužitelj mora biti dostupan uređaju preko lokalne mreže i slušati na toj adresi; za Node.js poslužitelj postaviti `HOST=0.0.0.0` i odgovarajući `PORT`, uz vatrozid koji ograničava pristup na pouzdanu lokalnu mrežu. `localhost` se ne koristi jer bi označavao sam ESP32. U administratorskom sučelju registrirati uređaj s `deviceId` i `serialNumber` ispisanima pri pokretanju, pridružiti ga aktivnoj osobi i sigurno spremiti jednokratno prikazani token u `secrets.h`. Token se nikad ne ispisuje na Serial Monitor.
@@ -276,7 +278,7 @@ TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integrat
 
 ## Mrežna arhitektura i Bluetooth
 
-Bluetooth Serial/SPP nije isto što i Bluetooth PAN/BNEP. SmartStick je PANU klijent i ostaje vidljiv za odabir s različitih mobitela. Uparivanje koje mobitel pokrene prihvaća se putem Bluetooth SSP-a; posljednji uspješno upareni mobitel sprema se kao PAN cilj. Uključi Bluetooth tethering na tom mobitelu da ESP32 može uspostaviti PANU→NAP vezu i dobiti IP adresu. Nesigurni legacy PIN zahtjevi se odbijaju. Budući da nema zaslona ili tipke za potvrdu na uređaju, SSP zahtjevi se automatski prihvaćaju dok je SmartStick vidljiv; uparuj ga samo s uređajima kojima vjeruješ. Wi-Fi STA hostname i Bluetooth naziv ESP32 postavljaju se na `SmartStick` uz prvih šest znakova `serialNumber`; taj Wi-Fi hostname nije access-point SSID.
+Bluetooth Serial/SPP nije isto što i Bluetooth PAN/BNEP. SmartStick je PANU klijent; kod konfiguriranog naziva sam traži mobitel, a bez njega čeka uparivanje koje pokrene mobitel. Vidljivost na popisu mobitela ovisi o podršci mobitela. Bluetooth tethering mora biti omogućen da bi ESP32 mogao uspostaviti PANU→NAP vezu i dobiti IP adresu. Nesigurni legacy PIN zahtjevi se odbijaju. Budući da uređaj nema zaslon ni tipku za potvrdu, prihvaća SSP bez usporedbe koda; Bluetooth naziv nije dokaz identiteta. Uparivati samo u pouzdanom okruženju. Wi-Fi STA hostname i Bluetooth naziv ESP32 postavljaju se na `SmartStick` uz prvih šest znakova `serialNumber`; taj Wi-Fi hostname nije access-point SSID.
 
 ## Izvori kompatibilnosti
 

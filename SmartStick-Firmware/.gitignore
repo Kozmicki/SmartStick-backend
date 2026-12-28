@@ -9,3 +9,4 @@
 *.elf
 *.bin
 include/secrets.h
+include/pan_target.local.h
