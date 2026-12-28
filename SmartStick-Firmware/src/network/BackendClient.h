@@ -19,7 +19,7 @@ class BackendClient {
   bool checkConnection();
   bool fetchActiveRoute(navigation::RouteManager& routeManager);
   bool sendLocation(const gps::GpsFix& fix);
-  bool sendSimulatedSensors();
+  bool sendSimulatedSensors(bool gpsSimulationStarted);
   bool sendVoiceCommand(const uint8_t* audio, size_t audioLength);
 
  private:

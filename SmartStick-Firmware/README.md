@@ -279,7 +279,7 @@ TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integrat
 
 ## Faza 9 – telemetrija i stabilnost
 
-Uređaj uz GPS šalje verziju firmwarea te svakih 60 sekundi simuliranu bateriju od 80 % i simuliranu temperaturu od 22 °C. Ti podaci nisu stvarna mjerenja; backend i korisničko sučelje označavaju ih kao simulaciju. SOS i pad ne simuliraju se niti šalju bez stvarnog izvora. Za stvarne podatke potrebni su odgovarajući senzori, ožičenje i njihovi upravljački programi. Firmware trenutačno ne učitava administrativne intervale iz `/api/device/config`.
+Uređaj uz GPS šalje verziju firmwarea te svakih 60 sekundi simuliranu bateriju od 80 %, temperaturu baterije od 28 °C, stanje GPS simulacije i stanje simuliranih prepreka. `gps_status` označava je li GPS simulator pokrenut, a ne dostupnost fizičkog GPS prijamnika. `obstacle_status` je trenutačno fiksno 0, bez simulirane prepreke; stvarne prepreke nisu provjerene. Ti podaci nisu stvarna mjerenja; backend i korisničko sučelje označavaju ih kao simulaciju. SOS i pad ne simuliraju se niti šalju bez stvarnog izvora. Za stvarne podatke potrebni su odgovarajući senzori, ožičenje i njihovi upravljački programi. Firmware trenutačno ne učitava administrativne intervale iz `/api/device/config`.
 
 Wi-Fi i Bluetooth PAN ponovno se povezuju nakon prekida, a nakon povratka mreže firmware odmah ponovno provjerava backend. GPS simulacija nastavlja se tijekom prekida. U RAM-u zadržava samo najnoviju lokaciju; nakon oporavka veze šalje se ona, a međutočke propuštene tijekom prekida ne spremaju se naknadno. Ako slanje ne uspije, sljedeći pokušaj koristi posljednju raspoloživu točku. Po ponovnom pokretanju uređaja podaci iz RAM-a se gube.
 

@@ -436,22 +436,32 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
   return false;
 }
 
-bool BackendClient::sendSimulatedSensors() {
+bool BackendClient::sendSimulatedSensors(bool gpsSimulationStarted) {
   if (!configured_ || !networkManager_.isConnected()) {
     return false;
   }
 
-  const char payload[] =
+  char payload[512];
+  const int payloadLength = std::snprintf(
+      payload, sizeof(payload),
       "{\"batteryLevel\":80,\"batterySource\":\"simulation\","
       "\"firmwareVersion\":\"" SMARTSTICK_FIRMWARE_VERSION "\","
-      "\"sensors\":[{\"type\":\"temperature\",\"value\":22.0,"
-      "\"unit\":\"C\",\"source\":\"simulation\"}]}";
+      "\"sensors\":["
+      "{\"type\":\"gps_status\",\"value\":%d,\"source\":\"simulation\"},"
+      "{\"type\":\"battery_temperature\",\"value\":28.0,\"unit\":\"C\",\"source\":\"simulation\"},"
+      "{\"type\":\"obstacle_status\",\"value\":0,\"source\":\"simulation\"}]}",
+      gpsSimulationStarted ? 1 : 0);
+  if (payloadLength < 0 || static_cast<size_t>(payloadLength) >= sizeof(payload)) {
+    logging::error("Simulirani telemetrijski zapis je predugačak.");
+    return false;
+  }
   char response[1024];
   size_t responseLength = 0;
   int responseCode = 0;
   if (!performDeviceRequest(
           "/api/device/telemetry", HTTP_METHOD_POST, "application/json",
-          reinterpret_cast<const uint8_t*>(payload), sizeof(payload) - 1,
+          reinterpret_cast<const uint8_t*>(payload),
+          static_cast<size_t>(payloadLength),
           config::kBackendTimeoutMs, response, sizeof(response),
           responseLength, responseCode)) {
     logging::error("Slanje simulirane baterije i senzora nije uspjelo.");
@@ -464,7 +474,7 @@ bool BackendClient::sendSimulatedSensors() {
     logging::warning(errorMessage);
     return false;
   }
-  logging::info("Simulirani podaci baterije i temperature su poslani.");
+  logging::info("Simulirani podaci GPS-a, baterije i prepreka su poslani.");
   return true;
 }
 

@@ -254,7 +254,7 @@ void loop() {
        now - lastSimulatedSensorsAt >= smartstick::config::kSimulatedSensorsIntervalMs)) {
     simulatedSensorsAttempted = true;
     lastSimulatedSensorsAt = now;
-    if (!backendClient.sendSimulatedSensors()) {
+    if (!backendClient.sendSimulatedSensors(gpsSimulationStarted)) {
       backendConnected = false;
     }
   }

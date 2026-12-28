@@ -20,7 +20,7 @@ test('telemetry distinguishes simulated GPS fixes from physical device fixes', (
 });
 
 test('senzorska telemetrija razlikuje simulirana očitanja i odbija nevaljan izvor', () => {
-  const temperature = { type: 'temperature', value: 22, unit: 'C' };
+  const temperature = { type: 'battery_temperature', value: 28, unit: 'C' };
   assert.equal(validSensors([temperature]), true);
   assert.equal(validSensors([{ ...temperature, source: 'simulation' }]), true);
   assert.equal(validSensors([{ ...temperature, source: 'unknown' }]), false);

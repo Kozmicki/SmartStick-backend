@@ -230,6 +230,24 @@ function locationSource(location) {
   return 'Nepoznat izvor';
 }
 
+function sensorDescription(reading) {
+  const simulated = reading.source === 'simulation';
+  const label = simulated ? ' (SIMULACIJA)' : '';
+  if (reading.type === 'gps_status') {
+    const state = reading.value === 1 ? 'aktivan' : reading.value === 0 ? 'neaktivan' : 'nepoznato';
+    return `GPS: ${state}${label}${simulated ? ' — fizički GPS nije spojen' : ''}`;
+  }
+  if (reading.type === 'battery_temperature') {
+    return `Temperatura baterije: ${reading.value}${reading.unit ? ` ${reading.unit}` : ''}${label}`;
+  }
+  if (reading.type === 'obstacle_status') {
+    const state = reading.value === 1 ? 'prepreka prijavljena' :
+      reading.value === 0 ? 'nema prijavljene prepreke' : 'nepoznato';
+    return `Prepreke: ${state}${label}${simulated ? ' — stvarne prepreke nisu provjerene' : ''}`;
+  }
+  return `${reading.type}: ${reading.value}${reading.unit ? ` ${reading.unit}` : ''}${label}`;
+}
+
 function containsPlaceName(expression) {
   return Array.isArray(expression) && (
     (expression[0] === 'get' && ['name', 'name_en', 'name:latin', 'name:nonlatin'].includes(expression[1])) ||
@@ -384,11 +402,17 @@ async function loadPerson(id, sequence) {
     const location = locationResult.value.locations[0];
     locationLines = location ? [`Koordinate: ${coordinates(location)}.`, `Vrijeme: ${formatTime(location.timestamp)}.`, `Izvor: ${locationSource(location)}.`] : ['Nema zabilježenih lokacija.'];
   }
-  const sensorLines = sensorResult.status === 'rejected'
-    ? [sensorResult.reason.status === 404 ? 'Senzorski podaci nisu dostupni ili nemate ovlast za pregled.' : `Učitavanje senzora nije uspjelo: ${sensorResult.reason.message}`]
-    : sensorResult.value.readings.slice(0, 5).map((reading) =>
-      `${reading.type}: ${reading.value}${reading.unit ? ` ${reading.unit}` : ''}${reading.source === 'simulation' ? ' (SIMULACIJA)' : ''} · ${formatTime(reading.timestamp)}.`
-    );
+  let sensorLines;
+  if (sensorResult.status === 'rejected') {
+    sensorLines = [sensorResult.reason.status === 404 ? 'Senzorski podaci nisu dostupni ili nemate ovlast za pregled.' : `Učitavanje senzora nije uspjelo: ${sensorResult.reason.message}`];
+  } else {
+    const shownTypes = new Set();
+    sensorLines = sensorResult.value.readings.filter((reading) => {
+      if ((reading.type === 'temperature' && reading.source === 'simulation') || shownTypes.has(reading.type)) return false;
+      shownTypes.add(reading.type);
+      return true;
+    }).slice(0, 5).map((reading) => `${sensorDescription(reading)} · ${formatTime(reading.timestamp)}.`);
+  }
   details.replaceChildren(
     detailCard('SmartStick uređaj', deviceLines),
     detailCard('Posljednja lokacija', locationLines, `#map/${id}`, 'Otvori kartu'),

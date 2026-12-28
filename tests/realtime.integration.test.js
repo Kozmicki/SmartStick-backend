@@ -234,15 +234,23 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       batteryLevel: 80,
       batterySource: 'simulation',
       firmwareVersion: '0.1.0',
-      sensors: [{ type: 'temperature', value: 22, unit: 'C', source: 'simulation' }]
+      sensors: [
+        { type: 'gps_status', value: 1, source: 'simulation' },
+        { type: 'battery_temperature', value: 28, unit: 'C', source: 'simulation' },
+        { type: 'obstacle_status', value: 0, source: 'simulation' }
+      ]
     });
     assert.equal(simulatedSensors.status, 200);
     const [sensorSimulationUpdate, batterySimulationUpdate] = await Promise.all([
       simulatedSensorEvent, simulatedBatteryEvent
     ]);
-    assert.equal(sensorSimulationUpdate.sensors[0].source, 'simulation');
+    assert.deepEqual(sensorSimulationUpdate.sensors.map(({ type, value, source }) => ({ type, value, source })), [
+      { type: 'gps_status', value: 1, source: 'simulation' },
+      { type: 'battery_temperature', value: 28, source: 'simulation' },
+      { type: 'obstacle_status', value: 0, source: 'simulation' }
+    ]);
     assert.equal(batterySimulationUpdate.batterySource, 'simulation');
-    const storedSensor = await SensorReading.findOne({ deviceId: device._id, type: 'temperature' });
+    const storedSensor = await SensorReading.findOne({ deviceId: device._id, type: 'battery_temperature' });
     assert.equal(storedSensor.source, 'simulation');
     const storedDevice = await Device.findById(device._id);
     assert.equal(storedDevice.batteryLevel, 80);
@@ -487,7 +495,9 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(sensorHistory.status, 200);
     const historyReadings = (await sensorHistory.json()).readings;
     assert.ok(historyReadings.some((reading) => reading.type === 'heart_rate' && reading.value === 76));
-    assert.ok(historyReadings.some((reading) => reading.type === 'temperature' && reading.source === 'simulation'));
+    for (const type of ['gps_status', 'battery_temperature', 'obstacle_status']) {
+      assert.ok(historyReadings.some((reading) => reading.type === type && reading.source === 'simulation'));
+    }
     const hiddenSourceId = await request('/api/notifications', 'GET', userToken);
     assert.equal(hiddenSourceId.status, 200);
     assert.equal((await hiddenSourceId.json()).notifications[0].sourceEventId, undefined);
