@@ -442,7 +442,7 @@ function renderMapRoute(session, location) {
   } else {
     mapRouteLine = L.polyline(points, { color: '#176bc0', weight: 5 }).addTo(mapInstance);
   }
-  mapInstance.fitBounds(mapRouteLine.getBounds(), { padding: [40, 40], maxZoom: 17, animate: false });
+  mapInstance.fitBounds(mapRouteLine.getBounds(), { padding: [8, 8], maxZoom: 17, animate: false });
 }
 
 async function loadMap(personId, { refresh = false } = {}) {
