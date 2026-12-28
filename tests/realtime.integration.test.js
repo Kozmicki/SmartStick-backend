@@ -233,7 +233,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     const deviceArrivalSession = await NavigationSession.create({
       userId: user.id,
       personId: person._id,
-      origin: { point: payload.location, timestamp: new Date(), source: 'device' },
+      origin: { label: 'Polazište testa', point: payload.location, timestamp: new Date(), source: 'device' },
       destination: { point: deviceArrivalDestination, label: 'Odredište za provjeru dolaska' },
       status: 'planned',
       route: {
@@ -255,7 +255,8 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     const departureAlert = await departureAlertEvent;
     assert.equal(departureAlert.notification.type, 'navigation_departure');
     assert.equal(departureAlert.notification.title, 'Uređaj je krenuo prema odredištu');
-    assert.equal(departureAlert.notification.message, 'Odredište za provjeru dolaska.');
+    assert.equal(departureAlert.notification.message,
+      'Uređaj realtime-test (serijski broj realtime-test); osoba Marko Marić; ruta Polazište testa → Odredište za provjeru dolaska.');
     assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'planned');
     assert.equal(await Notification.countDocuments({
       userId: user.id, deviceId: device._id, sourceEventId: `navigation-departure:${deviceArrivalSession._id}`
@@ -273,7 +274,8 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     const [arrivalAlert, arrivalLocation] = await Promise.all([arrivalAlertEvent, arrivalLocationEvent]);
     assert.equal(arrivalAlert.notification.type, 'navigation_arrival');
     assert.equal(arrivalAlert.notification.title, 'Uređaj je stigao na odredište');
-    assert.equal(arrivalAlert.notification.message, 'Odredište za provjeru dolaska.');
+    assert.equal(arrivalAlert.notification.message,
+      'Uređaj realtime-test (serijski broj realtime-test); osoba Marko Marić; ruta Polazište testa → Odredište za provjeru dolaska.');
     assert.equal(arrivalLocation.location.latitude, deviceArrivalDestination.latitude);
     assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'finished');
     assert.equal(await Notification.countDocuments({
@@ -296,7 +298,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     const simulatedArrivalSession = await NavigationSession.create({
       userId: user.id,
       personId: person._id,
-      origin: { point: simulatedDestination, timestamp: new Date(), source: 'simulation' },
+      origin: { label: 'Polazište simulacije', point: simulatedDestination, timestamp: new Date(), source: 'simulation' },
       destination: { point: simulatedDestination, label: 'Simulirano odredište' },
       status: 'planned',
       route: {
@@ -323,6 +325,8 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(simulatedUpdate.location.source, 'simulation');
     assert.equal(simulatedUpdate.location.latitude, simulatedDestination.latitude);
     assert.equal(simulatedArrival.notification.type, 'navigation_arrival');
+    assert.equal(simulatedArrival.notification.message,
+      'Uređaj realtime-test (serijski broj realtime-test); osoba Marko Marić; ruta Polazište simulacije → Simulirano odredište.');
     assert.equal((await NavigationSession.findById(simulatedArrivalSession._id)).status, 'finished');
 
     const simulatedDepartureOrigin = { latitude: 43.052, longitude: 17.431 };
@@ -331,7 +335,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     const simulatedDepartureSession = await NavigationSession.create({
       userId: user.id,
       personId: person._id,
-      origin: { point: simulatedDepartureOrigin, timestamp: new Date(), source: 'simulation' },
+      origin: { label: 'Polazište simulacije', point: simulatedDepartureOrigin, timestamp: new Date(), source: 'simulation' },
       destination: { point: simulatedDepartureDestination, label: 'Simulirano odredište polaska' },
       status: 'planned',
       route: {
@@ -355,7 +359,8 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     });
     const simulatedDepartureAlert = await simulatedDepartureAlertEvent;
     assert.equal(simulatedDepartureAlert.notification.type, 'navigation_departure');
-    assert.equal(simulatedDepartureAlert.notification.message, 'Simulirano odredište polaska.');
+    assert.equal(simulatedDepartureAlert.notification.message,
+      'Uređaj realtime-test (serijski broj realtime-test); osoba Marko Marić; ruta Polazište simulacije → Simulirano odredište polaska.');
     assert.equal((await NavigationSession.findById(simulatedDepartureSession._id)).status, 'planned');
     await simulatedWatcher.close();
 

@@ -91,9 +91,12 @@ router.get('/sessions/active', async (req, res) => {
 });
 
 router.post('/sessions', async (req, res) => {
-  const { personId, destination } = req.body || {};
+  const { personId, destination, originLabel } = req.body || {};
   if (!validId(personId) || !validPoint(destination?.point) || !validText(destination?.label, 200)) {
     return res.status(400).json({ poruka: 'Odaberite osobu i unesite naziv odredišta i valjane koordinate.' });
+  }
+  if (originLabel !== undefined && originLabel !== '' && !validText(originLabel, 200)) {
+    return res.status(400).json({ poruka: 'Naziv polazišta mora sadržavati najviše 200 znakova.' });
   }
   if (!await allowed(req.user, personId, true)) return unavailable(res);
   const location = await Location.findOne({ personId }).sort({ timestamp: -1, _id: -1 });
@@ -101,6 +104,7 @@ router.post('/sessions', async (req, res) => {
   const session = await NavigationSession.create({
     userId: req.user._id, personId,
     origin: {
+      label: originLabel?.trim() || `${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`,
       point: { latitude: location.latitude, longitude: location.longitude },
       timestamp: location.timestamp, source: location.source || 'unknown'
     },

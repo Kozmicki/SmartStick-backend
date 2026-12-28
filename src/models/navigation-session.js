@@ -10,6 +10,7 @@ const navigationSessionSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   personId: { type: mongoose.Schema.Types.ObjectId, ref: 'Person', required: true },
   origin: {
+    label: { type: String, trim: true, maxlength: 200 },
     point: { type: pointSchema, required: true },
     timestamp: { type: Date, required: true },
     source: { type: String, enum: ['device', 'simulation', 'unknown'], required: true }

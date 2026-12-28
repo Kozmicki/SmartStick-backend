@@ -810,6 +810,7 @@ document.querySelector('#navigation-search-form').addEventListener('submit', asy
 document.querySelector('#navigation-create-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const personId = document.querySelector('#navigation-person').value;
+  const originLabel = document.querySelector('#origin-label').value.trim();
   const destination = {
     label: document.querySelector('#destination-label').value,
     point: {
@@ -820,7 +821,7 @@ document.querySelector('#navigation-create-form').addEventListener('submit', asy
   const button = event.submitter;
   button.disabled = true;
   try {
-    await api('/api/navigation/sessions', { method: 'POST', body: { personId, destination } });
+    await api('/api/navigation/sessions', { method: 'POST', body: { personId, originLabel, destination } });
     notify('Nacrt je spremljen. Ruta još nije izračunata.');
     if (personId === document.querySelector('#navigation-person').value) {
       pages.navigation = 1;

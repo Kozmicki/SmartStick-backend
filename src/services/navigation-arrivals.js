@@ -1,5 +1,7 @@
 const Notification = require('../models/notification');
 const { NavigationSession, RETENTION_MS } = require('../models/navigation-session');
+const Device = require('../models/device');
+const Person = require('../models/person');
 
 const ARRIVAL_RADIUS_METERS = 50;
 const DEPARTURE_DISTANCE_METERS = 20;
@@ -30,6 +32,21 @@ function distanceToSegmentMeters(point, from, to) {
   return Math.hypot(fromX + fraction * segmentX, fromY + fraction * segmentY);
 }
 
+async function getNotificationContext(location) {
+  const [device, person] = await Promise.all([
+    Device.findOne({ _id: location.deviceId, assignedPersonId: location.personId }).select('deviceId serialNumber'),
+    Person.findById(location.personId).select('name surname')
+  ]);
+  if (!device || !person) throw new Error('Nije moguće pronaći uređaj i osobu za navigacijsku obavijest.');
+  return { device, person };
+}
+
+function routeDescription(device, person, session) {
+  const origin = session.origin.label ||
+    `${session.origin.point.latitude.toFixed(5)}, ${session.origin.point.longitude.toFixed(5)}`;
+  return `Uređaj ${device.deviceId} (serijski broj ${device.serialNumber}); osoba ${person.name} ${person.surname}; ruta ${origin} → ${session.destination.label}.`;
+}
+
 async function checkNavigationDepartures(location, realtime) {
   if (!location?.personId || !location.deviceId ||
       !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude)) {
@@ -45,6 +62,7 @@ async function checkNavigationDepartures(location, realtime) {
     'route.points.1': { $exists: true }
   }).select('_id userId personId origin destination route.points');
 
+  let context;
   let departureCount = 0;
   for (const session of sessions) {
     if (distanceMeters(session.origin.point, location) < DEPARTURE_DISTANCE_METERS) continue;
@@ -61,6 +79,7 @@ async function checkNavigationDepartures(location, realtime) {
 
     const sourceEventId = `navigation-departure:${session._id}`;
     if (await Notification.exists({ userId: session.userId, deviceId: location.deviceId, sourceEventId })) continue;
+    context ||= await getNotificationContext(location);
     let notification;
     try {
       notification = await Notification.create({
@@ -70,7 +89,7 @@ async function checkNavigationDepartures(location, realtime) {
         sourceEventId,
         type: 'navigation_departure',
         title: 'Uređaj je krenuo prema odredištu',
-        message: `${session.destination.label}.`
+        message: routeDescription(context.device, context.person, session)
       });
     } catch (error) {
       if (error.code === 11000) continue;
@@ -103,13 +122,15 @@ async function checkNavigationArrivals(location, realtime) {
     status: 'planned',
     expiresAt: { $gt: now },
     'route.points.1': { $exists: true }
-  }).select('_id userId personId destination');
+  }).select('_id userId personId origin destination');
 
+  let context;
   let completedCount = 0;
   for (const session of sessions) {
     if (distanceMeters(location, session.destination.point) > ARRIVAL_RADIUS_METERS) continue;
 
     const sourceEventId = `navigation-arrival:${session._id}`;
+    context ||= await getNotificationContext(location);
     let notification;
     let notificationCreated = false;
     try {
@@ -120,7 +141,7 @@ async function checkNavigationArrivals(location, realtime) {
         sourceEventId,
         type: 'navigation_arrival',
         title: 'Uređaj je stigao na odredište',
-        message: `${session.destination.label}.`
+        message: routeDescription(context.device, context.person, session)
       });
       notificationCreated = true;
     } catch (error) {

@@ -97,10 +97,13 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.deepEqual(services, { nominatimConfigured: false, valhallaConfigured: false });
     assert.equal((await request('/api/navigation/geocode', 'POST', userToken, { personId, query: 'Dvorana' })).status, 503);
     const before = Date.now();
-    const created = await request('/api/navigation/sessions', 'POST', userToken, { personId, destination });
+    const created = await request('/api/navigation/sessions', 'POST', userToken, {
+      personId, originLabel: 'Polazište testa', destination
+    });
     assert.equal(created.status, 201);
     const session = (await created.json()).session;
     assert.equal(session.status, 'draft');
+    assert.equal(session.origin.label, 'Polazište testa');
     assert.equal(session.origin.source, 'simulation');
     assert.equal(session.route, undefined);
     assert.ok(new Date(session.expiresAt).getTime() >= before + RETENTION_MS);
