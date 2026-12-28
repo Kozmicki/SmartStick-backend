@@ -3,12 +3,57 @@
 
 #define SMARTSTICK_FIRMWARE_VERSION "0.1.0"
 
+#if defined(__has_include)
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
+#endif
+
+#ifndef SMARTSTICK_WIFI_PRIMARY_SSID
+#define SMARTSTICK_WIFI_PRIMARY_SSID ""
+#endif
+
+#ifndef SMARTSTICK_WIFI_PRIMARY_PASSWORD
+#define SMARTSTICK_WIFI_PRIMARY_PASSWORD ""
+#endif
+
+#ifndef SMARTSTICK_WIFI_HOTSPOT_SSID
+#define SMARTSTICK_WIFI_HOTSPOT_SSID ""
+#endif
+
+#ifndef SMARTSTICK_WIFI_HOTSPOT_PASSWORD
+#define SMARTSTICK_WIFI_HOTSPOT_PASSWORD ""
+#endif
+
+#ifndef SMARTSTICK_BACKEND_HOST
+#define SMARTSTICK_BACKEND_HOST ""
+#endif
+
+#ifndef SMARTSTICK_BACKEND_PORT
+#define SMARTSTICK_BACKEND_PORT 3000
+#endif
+
+#ifndef SMARTSTICK_DEVICE_TOKEN
+#define SMARTSTICK_DEVICE_TOKEN ""
+#endif
+
 namespace smartstick {
 namespace config {
 
 constexpr char kFirmwareVersion[] = SMARTSTICK_FIRMWARE_VERSION;
 constexpr unsigned long kSerialBaudRate = 115200UL;
 constexpr unsigned long kStatusIntervalMs = 5000UL;
+constexpr unsigned long kNetworkConnectTimeoutMs = 15000UL;
+constexpr unsigned long kNetworkRetryDelayMs = 5000UL;
+constexpr unsigned long kBackendCheckIntervalMs = 30000UL;
+constexpr unsigned long kBackendTimeoutMs = 5000UL;
+constexpr char kPrimaryWifiSsid[] = SMARTSTICK_WIFI_PRIMARY_SSID;
+constexpr char kPrimaryWifiPassword[] = SMARTSTICK_WIFI_PRIMARY_PASSWORD;
+constexpr char kHotspotWifiSsid[] = SMARTSTICK_WIFI_HOTSPOT_SSID;
+constexpr char kHotspotWifiPassword[] = SMARTSTICK_WIFI_HOTSPOT_PASSWORD;
+constexpr char kBackendHost[] = SMARTSTICK_BACKEND_HOST;
+constexpr unsigned int kBackendPort = SMARTSTICK_BACKEND_PORT;
+constexpr char kDeviceToken[] = SMARTSTICK_DEVICE_TOKEN;
 
 }
 }
