@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 
-const PERMISSIONS = ['person:read', 'device:read'];
+const PERMISSIONS = ['person:read', 'device:read', 'location:read', 'notification:read', 'navigation:read', 'navigation:write'];
 const grantFields = {
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   personId: { type: mongoose.Schema.Types.ObjectId, ref: 'Person', required: true, index: true },

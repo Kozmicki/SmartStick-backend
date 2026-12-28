@@ -1,10 +1,10 @@
 # SmartStick
 
-SmartStick je planirani sustav za podršku osobama pri kretanju i njihovim skrbnicima. Trenutačno su izrađeni temelji poslužitelja, prijava korisnika te upravljanje osobama, uređajima, ovlastima i evidentiranim privolama. Sustav još nije spreman za upotrebu u stvarnoj navigaciji ili situacijama o kojima ovisi sigurnost osobe.
+SmartStick je planirani sustav za podršku osobama pri kretanju i njihovim skrbnicima. Trenutačno su izrađeni temelji poslužitelja, administratorsko sučelje i korisničko sučelje za skrbnike. Sustav još nije spreman za upotrebu u stvarnoj navigaciji ili situacijama o kojima ovisi sigurnost osobe.
 
 ## Tehnologije i struktura
 
-Potrebni su Node.js 20.19 ili noviji i MongoDB. Poslužitelj koristi Express, Mongoose, bcrypt, dotenv, Helmet i express-rate-limit.
+Potrebni su Node.js 20.19 ili noviji i MongoDB. Poslužitelj koristi Express, Mongoose, bcrypt, dotenv, Helmet i express-rate-limit; karta koristi lokalno poslužene Leaflet, MapLibre i OpenStreetMap podatke.
 
 - `server.js` – pokretanje i zaustavljanje poslužitelja.
 - `src/app.js` – Express aplikacija i provjera zdravlja.
@@ -12,6 +12,8 @@ Potrebni su Node.js 20.19 ili noviji i MongoDB. Poslužitelj koristi Express, Mo
 - `src/middleware/` – obrada pogrešaka.
 - `src/models/` – korisnici, sesije, osobe, uređaji, ovlasti i privole.
 - `src/routes/` i `src/services/` – API, autentifikacija i početni administrator.
+- `src/public/admin/` – HTML, CSS i JavaScript administratorskog sučelja.
+- `src/public/user/` – HTML, CSS i JavaScript sučelja za skrbnike.
 - `scripts/create-admin.js` – jednokratno kreiranje početnog administratora.
 - `tests/` – automatski testovi.
 
@@ -35,6 +37,9 @@ Postavke su:
 | `PORT` | Port poslužitelja; zadano `3000`. |
 | `HOST` | Adresa za slušanje; zadano `0.0.0.0`. |
 | `NODE_ENV` | `development`, `test` ili `production`; zadano `development`. |
+| `OSM_TILES_DIR` | Lokalni direktorij PNG pločica karte; zadano `./tiles`. |
+| `NOMINATIM_URL` | Neobavezna početna adresa privatnog lokalnog Nominatima, primjerice `http://127.0.0.1:8080`. |
+| `VALHALLA_URL` | Neobavezna početna adresa privatne lokalne Valhalle, primjerice `http://127.0.0.1:8002`. |
 
 Poslužitelj se neće pokrenuti bez valjane obavezne konfiguracije i veze s bazom. Poruke o pogreškama ne sadrže adresu baze ili vjerodajnice.
 
@@ -51,17 +56,69 @@ unset ADMIN_NAME ADMIN_SURNAME ADMIN_EMAIL ADMIN_PASSWORD
 
 Lozinka mora imati najmanje 12 znakova i najviše 72 UTF-8 bajta. Alat sprema samo bcrypt hash lozinke. Kreiranje je jednokratno; istodobni pokušaji ne mogu kreirati dva početna administratora. Ako se proces prekine tijekom kreiranja, provjerite postoji li administrator prije ručnog uklanjanja zapisa `_id: "initial-admin"` iz kolekcije `bootstrap_locks`. Nemojte uklanjati taj zapis ako administrator postoji.
 
+## Administratorsko sučelje
+
+Nakon pokretanja poslužitelja otvorite `/admin` na njegovoj adresi, primjerice `http://localhost:3000/admin` pri lokalnom razvoju, i prijavite se administratorskim računom. Sučelje obuhvaća nadzornu ploču, korisnike, osobe, uređaje, povezivanja, ovlasti i evidentirane privole. Prikaz administratorskih aktivnosti i upozorenja još nije implementiran.
+
+Administratorska stranica i njezina skripta zahtijevaju prijavu i ulogu `admin`; stranica za prijavu dostupna je bez prijave. Prijava preglednika koristi `HttpOnly`, `SameSite=Strict` kolačić, a ne pohranu tokena u JavaScriptu. Za promjene putem kolačića potreban je zahtjev s HTTP zaglavljem `X-SmartStick-Request: 1`; aplikacija ne dopušta CORS pristup drugim izvorima. U produkciji je kolačić označen `Secure`, pa je za pristup potreban HTTPS. Pristupne podatke, tokene uređaja i kolačiće potrebno je čuvati kao tajne.
+
+## Sučelje za skrbnike i karta
+
+Otvorite `/user`, primjerice `http://localhost:3000/user`, i prijavite se računom koji je kreirao administrator. Samostalna registracija nije omogućena. Administratorska i korisnička prijava koriste odvojene kolačiće pa mogu biti aktivne istodobno u istom pregledniku.
+
+Sučelje prikazuje osobe, dostupne podatke uređaja, posljednju lokaciju, povijest lokacija i vlastite obavijesti. ESP32 API i generiranje obavijesti još nisu implementirani. Karta i povijest odabrane osobe osvježavaju se svakih 10 sekundi dok je stranica vidljiva; ostale prikaze osvježite ručno. Prikazana lokacija može biti zastarjela i ne predstavlja sigurnu ili pristupačnu navigacijsku uputu.
+
+Lokacije označene kao `simulation` u svim se prikazima označavaju kao simulirane, a stariji zapisi bez oznake prikazuju se s nepoznatim izvorom. Starije verzije aplikacije ne prikazuju tu oznaku: nemojte ih koristiti za pregled baze koja sadrži simulirane lokacije.
+
+Za razvoj se može pokrenuti ograničena simulacija za već povezani aktivni uređaj:
+
+```sh
+POTVRDA_SIMULACIJE=da npm run simulate-ploce -- OZNAKA_UREĐAJA
+```
+
+Skripta dodaje 11 zapisa u bazu zadanu s `MONGODB_URI`, po jedan svakih 30 sekundi. To su izmišljene točke između približnih adresa tržnice i dvorane u Pločama, a ne provjerena pješačka ruta ni podaci stvarnog uređaja. Zapisi ostaju u povijesti povezane osobe; nemojte pokretati simulaciju nad stvarnom poviješću bez odgovarajuće dozvole. Skripta ne mijenja uređaj ni njegov token, a zaustavlja se ako uređaj ili povezana osoba više nisu aktivni ili se povezanost promijeni. Pokretanje prekinite s `Ctrl+C`; već spremljeni zapisi ostaju u bazi.
+
+Karta koristi lokalne OpenStreetMap podatke iz direktorija `OSM_TILES_DIR` ili zadanog `./tiles`. Podržane su PNG pločice u strukturi `{z}/{x}/{y}.png` za razine 0–19 i lokalna vektorska podloga za Ploče. Ako podloga nije dostupna, prikazuje se samo oznaka lokacije i jasna poruka. Pri korištenju vlastitih podataka poštujte uvjete licence i atribuciju izvora.
+
+Za lokalnu kartu područja Ploča jednokratno pokrenite:
+
+```sh
+POTVRDA_PREUZIMANJA=da npm run download-ploce-map
+```
+
+Skripta preuzima javne podatke, stil, oznake i fontove s OpenFreeMapa u `OSM_TILES_DIR/ploce-vector` te neće prepisati postojeću kartu. Pružatelj pri preuzimanju vidi IP adresu i javno zadano područje Ploča, ali ne i identifikator uređaja ili trenutnu lokaciju. Nakon preuzimanja pregled karte ne šalje zahtjeve vanjskom servisu; izvan pripremljenog područja detaljna podloga može nedostajati. Podaci su dostupni prema uvjetima i atribuciji OpenStreetMapa i OpenMapTilesa. Zahtjevi prema vlastitom poslužitelju pločica također mogu otkriti područje pregleda, pa zaštitite pristup i konfigurirajte zapisnike u skladu s pravilima privatnosti.
+
+## Priprema navigacije
+
+U izborniku **Navigacija i rute** odaberite osobu, unesite naziv i koordinate odredišta te spremite nacrt. Za početak se uzima posljednja spremljena lokacija, zajedno s vremenom i oznakom izvora; ona može biti zastarjela ili simulirana. Nacrt se može završiti ili obrisati. Povijest je dostupna samo korisniku koji je stvorio sesiju, uz aktualne ovlasti za osobu, lokaciju i pregled navigacije.
+
+Pretraživanje odredišta i izračun pješačke rute zahtijevaju zasebno postavljene privatne Nominatim i Valhalla servise. Oni nisu uključeni ni automatski instalirani. Dok nisu postavljeni, pretraživanje i izračun vraćaju poruku da servis nije dostupan; ručni unos i spremanje nacrta i dalje rade. Postavljena adresa ne potvrđuje da servis radi. Zahtjevi se mogu slati samo na numeričke adrese `127.0.0.1` ili `[::1]`, bez putanje, korisničkih podataka, parametara ili preusmjeravanja. Konfigurirajte isključivo servise kojima vjerujete: Nominatim prima traženo odredište, a Valhalla početne i odredišne koordinate. I lokalni servisi mogu voditi zapisnike ili prosljeđivati podatke, pa ih treba odgovarajuće osigurati.
+
+Izračunata ruta može se prikazati na karti i ostaje u pripadajućoj sesiji. Rute nisu provjerene za sigurnost, pristupačnost ni pouzdanost i nisu upute za kretanje. Praćenje uživo, provjera stvarnog kretanja, navigacijske upute i komunikacija s GPS uređajem još nisu implementirani; završetak pripreme ne znači da je osoba prošla rutu.
+
+Otvoreni nacrti i planirane rute istječu sedam dana nakon posljednje promjene, a završene sesije sedam dana nakon završetka. Istekli zapisi odmah se isključuju iz API-ja; MongoDB TTL ih fizički briše naknadno, ne nužno u točno vrijeme isteka. Pravilo se odnosi samo na navigacijske sesije i spremljene rute, ne na povijest lokacija.
+
 ## API
 
 `GET /api/health` vraća HTTP 200 i `{"status":"ispravno","baza":"povezana"}` kada je baza povezana. Ako veza s bazom nije dostupna, vraća HTTP 503 i `{"status":"nedostupno","baza":"nepovezana"}`.
 
 - `POST /api/auth/login` prima JSON s poljima `email` i `password`. Uspješan odgovor sadrži `token`, `expiresAt` i `user`. Prijava je ograničena na 10 pokušaja po IP adresi u 15 minuta.
+- `POST /api/auth/web-login` uz zaglavlje `X-SmartStick-Request: 1` prijavljuje administratora u preglednik pomoću kolačića, bez vraćanja tokena u JSON odgovoru. Dijeli ograničenje pokušaja prijave s ostalim prijavama.
+- `POST /api/auth/user-web-login` na isti način prijavljuje skrbnika s ulogom `user`, uz zaseban kolačić. Korisničko sučelje šalje `X-SmartStick-Context: user` za odabir tog kolačića pri pozivima API-ja.
 - `POST /api/auth/logout` opoziva trenutačnu prijavu.
 - `GET /api/auth/me` vraća trenutačnog korisnika.
 - `GET /api/users?page=1` administratoru vraća do 50 korisnika te podatke `page` i `hasMore`. Dostupne su stranice 1–9999.
 - `POST /api/users` administratoru omogućuje kreiranje skrbnika (`name`, `surname`, `email`, `password`). Novi račun uvijek ima ulogu `user`.
+- `PATCH /api/users/:id` administratoru omogućuje promjenu imena, prezimena, e-adrese, telefona i statusa skrbnika. Uloga se ne može mijenjati ovom rutom.
+- `GET /api/admin/dashboard` administratoru vraća broj korisnika, aktivnih osoba, uređaja te aktivnih uređaja na mreži i izvan mreže.
+- `GET /api/locations?personId=<id>&page=1` vraća povijest lokacija osobe za koju postoje ovlasti pregleda osobe i lokacije.
+- `GET /api/notifications?page=1` vraća samo vlastite obavijesti za aktivne osobe za koje postoje ovlasti pregleda osobe i obavijesti. `PATCH /api/notifications/:id/read` označava dostupnu obavijest kao pročitanu.
+- `GET /api/map/config` skrbniku javlja postoji li lokalni direktorij pločica i je li pripremljen lokalni vektorski stil. Lokacijski i obavijesni API-ji trenutačno podržavaju dohvat, ali ne i unos podataka uređaja.
+- `GET /api/navigation/services` vraća jesu li lokalni servisi konfigurirani, bez provjere njihove dostupnosti. `POST /api/navigation/geocode` prima `personId` i `query` te pretražuje lokalni Nominatim.
+- `GET /api/navigation/sessions?personId=<id>&page=1` vraća vlastite neistekle sesije bez geometrije; `GET /api/navigation/sessions/:id` uključuje spremljenu rutu. `POST /api/navigation/sessions` prima `personId` i `destination: { label, point: { latitude, longitude } }`, a početak uzima iz posljednje lokacije osobe.
+- `POST /api/navigation/sessions/:id/route` izračunava rutu za nacrt putem lokalne Valhalle; `POST /api/navigation/sessions/:id/finish` završava pripremu, a `DELETE /api/navigation/sessions/:id` briše vlastitu sesiju. Zahtjevi koji koriste nedostupan servis vraćaju pogrešku, ne simuliranu rutu.
 
-Za zaštićene rute pošaljite zaglavlje `Authorization: Bearer <token>`. Token vrijedi osam sati, u bazi se čuva samo njegov hash, a odjava ga odmah opoziva. Deaktiviran korisnik ne može koristiti postojeću sesiju. Uloge su isključivo `admin` i `user`. Samostalna registracija, uređivanje i deaktivacija korisničkih računa još nisu implementirani.
+Za zaštićene rute pošaljite zaglavlje `Authorization: Bearer <token>` ili koristite kolačić administratorskog preglednika. Token vrijedi osam sati, u bazi se čuva samo njegov hash, a odjava ga odmah opoziva. Deaktiviran korisnik ne može koristiti postojeću sesiju. Uloge su isključivo `admin` i `user`. Samostalna registracija i uređivanje vlastitog profila još nisu implementirani.
 
 Token je potrebno čuvati kao tajnu, ne stavljati ga u URL ili zapisnike i koristiti isključivo preko HTTPS-a. Ograničenje prijava trenutačno je po procesu; za više instanci potreban je zajednički spremnik ograničenja. Iza obrnutog proxyja zadana konfiguracija ne prepoznaje stvarnu IP adresu klijenta, pa je prije produkcije potrebno sigurno podesiti pouzdani proxy i ograničavanje prijava.
 
@@ -72,19 +129,19 @@ Testove pokrenite naredbom `npm test`. Integracijski test autentifikacije zahtij
 Sve sljedeće rute zahtijevaju prijavu; stvaranje i izmjena dostupni su samo administratoru:
 
 - `GET /api/persons` i `GET /api/persons/:id` vraćaju osobe kojima korisnik ima pristup. `POST /api/persons` prima `name` i `surname`; `PATCH /api/persons/:id` mijenja `name`, `surname` ili `isActive`.
-- `GET /api/devices` i `GET /api/devices/:id` vraćaju dostupne uređaje. `POST /api/devices` prima `deviceId`, `serialNumber` i neobavezni `firmwareVersion`. `PATCH /api/devices/:id` mijenja `firmwareVersion` ili `isActive`.
+- `GET /api/devices` i `GET /api/devices/:id` vraćaju dostupne uređaje. `POST /api/devices` prima `deviceId`, `serialNumber` i neobavezni `firmwareVersion`. `PATCH /api/devices/:id` mijenja oznaku, serijski broj, verziju softvera ili status. Vrijednost `firmwareVersion: null` uklanja spremljenu verziju.
 - `PUT /api/devices/:id/person` povezuje uređaj s osobom čiji je identifikator u polju `personId`; `null` prekida povezivanje. Osoba može imati najviše jedan povezani uređaj. Veza se sprema na uređaju, bez zasebnog dupliciranog polja na osobi.
 - `POST /api/devices/:id/rotate-token` zamjenjuje tajni token uređaja. Token se vraća samo pri kreiranju ili rotaciji, a u bazi se čuva samo hash. Sigurno ga sačuvajte; API za autentifikaciju i komunikaciju uređaja još nije implementiran.
 - `GET /api/access` i `GET /api/consents` administratoru prikazuju povijest zapisa. Popisi osoba, uređaja, ovlasti i privola podržavaju `?page=1` i vraćaju najviše 50 zapisa uz `page` i `hasMore`.
 - `POST /api/access` prima `userId`, `personId` i `permissions`. `POST /api/consents` prima ista polja te `attested: true`, tekst privole `notice`, oznaku dokaza `evidenceReference` i vrijeme stvarnog davanja `consentedAt` u UTC ISO obliku s milisekundama, primjerice `2026-01-01T12:00:00.000Z`. Oznaka dokaza ne treba sadržavati dodatne osobne podatke.
 - `DELETE /api/access/:id` i `DELETE /api/consents/:id` opozivaju zapis, ali zadržavaju povijest s vremenom i administratorom opoziva. Za isti par korisnika i osobe istodobno može postojati najviše jedna aktivna ovlast i jedna aktivna privola; za izmjenu opsega najprije opozovite stari zapis.
 
-Podržane su odvojene ovlasti `person:read` i `device:read`. Skrbnik dobiva pojedinu ovlast ako je uključena u aktivnu dodjelu **ili** aktivnu privolu. Opoziv privole ne ukida pristup koji još proizlazi iz aktivne dodjele, i obrnuto; po potrebi opozovite oba zapisa. Deaktivacija osobe ili uređaja skriva ih od skrbnika, ali ne opoziva postojeće dodjele i privole: ponovna aktivacija može vratiti pristup.
+Podržane su odvojene ovlasti `person:read`, `device:read`, `location:read`, `notification:read`, `navigation:read` i `navigation:write`. Za pregled lokacija potrebne su i `person:read` i `location:read`; za obavijesti su potrebne `person:read` i `notification:read`. Za pregled navigacijskih sesija potrebne su `person:read`, `location:read` i `navigation:read`; za pretraživanje, stvaranje, izračun, završavanje i brisanje potrebna je dodatno `navigation:write`. Postojeće dodjele ne dobivaju automatski navigacijske ovlasti. Skrbnik dobiva pojedinu ovlast ako je uključena u aktivnu dodjelu **ili** aktivnu privolu. Opoziv privole ne ukida pristup koji još proizlazi iz aktivne dodjele, i obrnuto; po potrebi opozovite oba zapisa. Deaktivacija osobe ili uređaja skriva ih od skrbnika, ali ne opoziva postojeće dodjele i privole: ponovna aktivacija može vratiti pristup.
 
-Lokacija nije uključena u odgovore o uređaju: budući API za lokaciju mora zasebno provjeravati odgovarajuće ovlasti.
+Lokacija nije uključena u odgovore o uređaju; zasebni lokacijski API provjerava potrebne ovlasti.
 
 Administrator potvrđuje da je privola stvarno pribavljena; sustav ne može sam provjeriti njezinu dobrovoljnost, dokaz ni pravnu osnovu dodjele. Prije produkcije potrebno je uspostaviti postupke za informiranje osobe, provjeru i čuvanje dokaza, obradu opoziva i primjenjive pravne osnove. Povijest zapisa ovlasti i privola nije zamjena za potpun audit svih administratorskih radnji.
 
 ## Sljedeće faze
 
-Navigacija, praćenje lokacije, senzori, Socket.IO, web-sučelja, ESP32 API i Whisper.cpp još nisu implementirani. Kontrole pristupa tim podacima, cjeloviti audit i dodatne sigurnosne i privatnosne mjere moraju se provesti prije korištenja sustava u produkciji.
+Navigacija uživo, prikupljanje lokacije, senzori, Socket.IO, ESP32 API i Whisper.cpp još nisu implementirani. Cjeloviti audit, pravila čuvanja i brisanja lokacija te dodatne sigurnosne i privatnosne mjere moraju se provesti prije korištenja sustava u produkciji.

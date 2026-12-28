@@ -1,7 +1,7 @@
 const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const authService = require('../services/auth');
-const { COOKIE_NAME, cookieOptions, requireAuth, requireBrowserRequest } = require('../middleware/auth');
+const { COOKIE_NAME, USER_COOKIE_NAME, cookieOptions, requireAuth, requireBrowserRequest } = require('../middleware/auth');
 const { validEmail } = require('../utils/validation');
 
 function createAuthRouter() {
@@ -14,7 +14,7 @@ function createAuthRouter() {
     message: { poruka: 'Previše pokušaja prijave. Pokušajte ponovno kasnije.' }
   });
 
-  async function handleLogin(req, res, browser = false) {
+  async function handleLogin(req, res, browserRole) {
     res.set('Cache-Control', 'no-store');
     const { email, password } = req.body || {};
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -23,21 +23,22 @@ function createAuthRouter() {
       return res.status(400).json({ poruka: 'Unesite valjanu e-adresu i lozinku.' });
     }
 
-    const result = await authService.login(normalizedEmail, password, browser ? { requiredRole: 'admin' } : {});
+    const result = await authService.login(normalizedEmail, password, browserRole ? { requiredRole: browserRole } : {});
     if (!result) return res.status(401).json({ poruka: 'E-adresa ili lozinka nisu ispravne.' });
-    if (browser) {
-      res.cookie(COOKIE_NAME, result.token, { ...cookieOptions(), expires: result.expiresAt });
+    if (browserRole) {
+      res.cookie(browserRole === 'admin' ? COOKIE_NAME : USER_COOKIE_NAME, result.token, { ...cookieOptions(), expires: result.expiresAt });
       return res.json({ user: result.user, expiresAt: result.expiresAt });
     }
     return res.json(result);
   }
 
   router.post('/login', loginLimiter, (req, res) => handleLogin(req, res));
-  router.post('/web-login', loginLimiter, requireBrowserRequest, (req, res) => handleLogin(req, res, true));
+  router.post('/web-login', loginLimiter, requireBrowserRequest, (req, res) => handleLogin(req, res, 'admin'));
+  router.post('/user-web-login', loginLimiter, requireBrowserRequest, (req, res) => handleLogin(req, res, 'user'));
 
   router.post('/logout', requireAuth, async (req, res) => {
     await authService.logout(req.session);
-    res.clearCookie(COOKIE_NAME, cookieOptions());
+    res.clearCookie(req.sessionCookieName, cookieOptions());
     res.json({ poruka: 'Uspješno ste se odjavili.' });
   });
 

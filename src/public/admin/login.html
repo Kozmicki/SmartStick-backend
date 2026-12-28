@@ -13,7 +13,7 @@
     <p class="eyebrow">ADMINISTRACIJA</p>
     <h1>Dobro došli</h1>
     <p class="muted">Prijavite se administratorskim računom za upravljanje sustavom.</p>
-    <form id="login-form" class="form-stack">
+    <form id="login-form" class="form-stack" method="post" action="/api/auth/web-login">
       <label>E-adresa<input type="email" name="email" autocomplete="username" required maxlength="254"></label>
       <label>Lozinka<input type="password" name="password" autocomplete="current-password" required maxlength="72"></label>
       <p id="login-error" class="notice error" role="alert" hidden></p>

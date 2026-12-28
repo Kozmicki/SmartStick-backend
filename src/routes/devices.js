@@ -17,11 +17,17 @@ function newDeviceToken() {
 router.get('/', async (req, res) => {
   const page = pageNumber(req.query.page);
   if (!page) return res.status(400).json({ poruka: 'Broj stranice mora biti od 1 do 9999.' });
+  if (req.query.personId !== undefined && !validId(req.query.personId)) {
+    return res.status(400).json({ poruka: 'Identifikator osobe nije valjan.' });
+  }
   let filter = {};
   if (req.user.role !== 'admin') {
     const ids = await permittedPersonIds(req.user._id, 'device:read');
     const activePersonIds = await Person.distinct('_id', { _id: { $in: ids }, isActive: true });
     filter = { assignedPersonId: { $in: activePersonIds }, isActive: true };
+  }
+  if (req.query.personId) {
+    filter = { $and: [filter, { assignedPersonId: req.query.personId }] };
   }
   const devices = await Device.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 50).limit(51);
   res.json({ devices: devices.slice(0, 50), page, hasMore: devices.length > 50 });
@@ -59,11 +65,15 @@ router.patch('/:id', requireRole('admin'), async (req, res) => {
       Object.keys(body).some((key) => !['deviceId', 'serialNumber', 'firmwareVersion', 'isActive'].includes(key)) ||
       (body.deviceId !== undefined && !validText(body.deviceId)) ||
       (body.serialNumber !== undefined && !validText(body.serialNumber)) ||
-      (body.firmwareVersion !== undefined && !validText(body.firmwareVersion)) ||
+      (body.firmwareVersion !== undefined && body.firmwareVersion !== null && !validText(body.firmwareVersion)) ||
       (body.isActive !== undefined && typeof body.isActive !== 'boolean')) {
     return res.status(400).json({ poruka: 'Unesite valjane podatke uređaja.' });
   }
-  const device = await Device.findByIdAndUpdate(req.params.id, body, { returnDocument: 'after', runValidators: true });
+  const updates = { ...body };
+  const clearFirmware = updates.firmwareVersion === null;
+  if (clearFirmware) delete updates.firmwareVersion;
+  const update = clearFirmware ? { $set: updates, $unset: { firmwareVersion: 1 } } : { $set: updates };
+  const device = await Device.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after', runValidators: true });
   if (!device) return res.status(404).json({ poruka: 'Uređaj nije pronađen.' });
   res.json({ device });
 });

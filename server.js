@@ -7,6 +7,9 @@ const Session = require('./src/models/session');
 const Device = require('./src/models/device');
 const UserPersonAccess = require('./src/models/user-person-access');
 const Consent = require('./src/models/consent');
+const Location = require('./src/models/location');
+const Notification = require('./src/models/notification');
+const { NavigationSession } = require('./src/models/navigation-session');
 
 async function start() {
   const config = loadEnvironment();
@@ -15,7 +18,7 @@ async function start() {
     console.error(JSON.stringify({ razina: 'pogreška', događaj: 'pogreška_baze' }));
   });
   await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 10000 });
-  await Promise.all([User, Session, Device, UserPersonAccess, Consent].map((model) => model.createIndexes()));
+  await Promise.all([User, Session, Device, UserPersonAccess, Consent, Location, Notification, NavigationSession].map((model) => model.createIndexes()));
   console.log(JSON.stringify({ razina: 'info', događaj: 'baza_povezana' }));
 
   const server = createApp().listen(config.port, config.host, () => {

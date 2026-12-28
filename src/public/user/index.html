@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prostor za skrbnike | SmartStick</title>
+  <link rel="stylesheet" href="/user/assets/user.css">
+  <link rel="stylesheet" href="/user/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/user/maplibre/maplibre-gl.css">
+  <script src="/user/leaflet/leaflet.js" defer></script>
+  <script src="/user/maplibre/maplibre-gl-csp.js" defer></script>
+  <script src="/user/maplibre/leaflet-maplibre-gl.js" defer></script>
+  <script src="/user/assets/user.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">S</span><span>SmartStick<small>Prostor za skrbnike</small></span></div>
+      <nav class="navigation" aria-label="Glavna navigacija">
+        <a href="#dashboard" data-section="dashboard"><span aria-hidden="true">▦</span>Početna</a>
+        <a href="#persons" data-section="persons"><span aria-hidden="true">♧</span>Moje osobe</a>
+        <a href="#map" data-section="map"><span aria-hidden="true">⌖</span>Karta</a>
+        <a href="#history" data-section="history"><span aria-hidden="true">◷</span>Povijest lokacija</a>
+        <a href="#navigation" data-section="navigation"><span aria-hidden="true">◇</span>Navigacija i rute</a>
+        <a href="#notifications" data-section="notifications"><span aria-hidden="true">◌</span>Obavijesti</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="account"><span class="avatar" aria-hidden="true">S</span><span><strong id="account-name">Skrbnik</strong><small>Korisnički račun</small></span></div>
+        <button id="logout" type="button" class="button ghost">Odjavi se</button>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><span>SmartStick / <strong id="breadcrumb">Početna</strong></span><span class="topbar-badge">Za skrbnike</span></header>
+      <div class="content">
+        <div id="message" class="notice" role="status" hidden></div>
+        <section id="dashboard" class="view">
+          <div class="page-heading"><div><p class="eyebrow">DOBRO DOŠLI</p><h1>Vaš pregled</h1><p class="muted">Informacije o osobama kojima imate pristup.</p></div><button class="button secondary" type="button" data-refresh="dashboard">Osvježi</button></div>
+          <p class="safety-note">Podaci na početnoj stranici ne osvježavaju se automatski. Prikazana lokacija može biti zastarjela i ne potvrđuje sigurnost osobe.</p>
+          <div class="dashboard-grid">
+            <article class="panel"><div class="panel-heading"><div><h2>Moje osobe</h2><p class="muted">Najviše pet osoba iz prvog dijela popisa.</p></div><a href="#persons">Sve osobe →</a></div><div id="dashboard-persons" class="item-list"><p class="empty">Učitavanje…</p></div></article>
+            <article class="panel"><div class="panel-heading"><div><h2>Posljednje obavijesti</h2><p class="muted">Dostupne prema vašim ovlastima.</p></div><a href="#notifications">Sve obavijesti →</a></div><div id="dashboard-notifications" class="item-list"><p class="empty">Učitavanje…</p></div></article>
+          </div>
+        </section>
+        <section id="persons" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">MOJE OSOBE</p><h1>Osobe</h1><p class="muted">Vidljive su samo osobe za koje imate ovlast.</p></div></div>
+          <article class="panel"><div id="persons-list" class="item-list"></div><div id="persons-pagination" class="pagination"></div></article>
+        </section>
+        <section id="person" class="view" hidden>
+          <div class="page-heading"><div><a href="#persons" class="back-link">← Sve osobe</a><p class="eyebrow">DETALJI OSOBE</p><h1 id="person-name">Osoba</h1><p class="muted">Dostupni podaci ovise o dodijeljenim ovlastima.</p></div></div>
+          <div id="person-details" class="detail-grid"></div>
+        </section>
+        <section id="map" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">LOKACIJA</p><h1>Karta</h1><p class="muted">Posljednja dostupna lokacija odabrane osobe.</p></div><button class="button secondary" type="button" data-refresh="map">Osvježi lokaciju</button></div>
+          <article class="panel map-panel">
+            <label>Odaberite osobu<select id="map-person"><option value="">Odaberite…</option></select></label>
+            <p class="safety-note">Prikaz nije navigacijska uputa i ne potvrđuje pristupačnost ni sigurnost lokacije. Lokacija se osvježava svakih 10 sekundi dok je stranica vidljiva, ali može kasniti.</p>
+            <p id="map-status" class="muted" role="status">Odaberite osobu za pregled lokacije.</p>
+            <div id="map-view" class="map-view" aria-label="Karta posljednje lokacije" hidden></div>
+            <p id="map-attribution" class="map-attribution" hidden>Podaci karte: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© suradnici OpenStreetMapa</a><span id="vector-attribution" hidden> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a></span>.</p>
+          </article>
+        </section>
+        <section id="history" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">LOKACIJA</p><h1>Povijest lokacija</h1><p class="muted">Pregled dostupnih zabilježenih položaja.</p></div><button class="button secondary" type="button" data-refresh="history">Osvježi povijest</button></div>
+          <article class="panel"><div class="panel-heading"><label>Odaberite osobu<select id="history-person"><option value="">Odaberite…</option></select></label></div><p class="muted">Povijest se osvježava svakih 10 sekundi dok je stranica vidljiva.</p><div class="table-wrap"><table><thead><tr><th>Vrijeme</th><th>Koordinate</th><th>Točnost</th><th>Izvor</th></tr></thead><tbody id="history-body"><tr><td colspan="4">Odaberite osobu.</td></tr></tbody></table></div><div id="history-pagination" class="pagination"></div></article>
+        </section>
+        <section id="notifications" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">PORUKE I UPOZORENJA</p><h1>Obavijesti</h1><p class="muted">Prikazuju se vaše obavijesti za osobe za koje imate odgovarajuće ovlasti.</p></div><button class="button secondary" type="button" data-refresh="notifications">Osvježi</button></div>
+          <article class="panel"><div id="notifications-list" class="item-list"></div><div id="notifications-pagination" class="pagination"></div></article>
+        </section>
+        <section id="navigation" class="view" hidden>
+          <div class="page-heading"><div><p class="eyebrow">GPS I NAVIGACIJA</p><h1>Navigacija i povijest ruta</h1><p class="muted">Pripremite odredište i pregledajte vlastite sesije.</p></div></div>
+          <article class="panel map-panel">
+            <label>Odaberite osobu<select id="navigation-person"><option value="">Odaberite…</option></select></label>
+            <p class="safety-note">Ovo nije navigacija uživo. Ruta ne potvrđuje sigurnost, pristupačnost ni pouzdanost puta. Provjerite vrijeme i izvor početne lokacije.</p>
+            <p id="navigation-services" class="muted" role="status">Provjera postavki servisa…</p>
+            <p class="muted">Za navigaciju administrator mora dodijeliti pregled osobe i lokacije te zasebne ovlasti za navigaciju. Sesije su vidljive samo korisniku koji ih je stvorio.</p>
+          </article>
+          <article class="panel map-panel">
+            <h2>Priprema odredišta</h2>
+            <form id="navigation-search-form" class="form-stack">
+              <label>Pretraživanje odredišta<input id="navigation-query" maxlength="200" placeholder="Naziv ili adresa"></label>
+              <button class="button secondary" type="submit">Pretraži lokalni Nominatim</button>
+            </form>
+            <div id="navigation-results" class="item-list"></div>
+            <form id="navigation-create-form" class="form-stack">
+              <label>Naziv odredišta<input id="destination-label" maxlength="200" required></label>
+              <label>Zemljopisna širina<input id="destination-latitude" type="number" step="any" min="-90" max="90" required></label>
+              <label>Zemljopisna dužina<input id="destination-longitude" type="number" step="any" min="-180" max="180" required></label>
+              <button class="button primary" type="submit">Spremi nacrt</button>
+            </form>
+            <p class="muted">Nacrt koristi posljednju spremljenu lokaciju, koja može biti zastarjela ili simulirana. Sama priprema ne izračunava rutu.</p>
+          </article>
+          <article class="panel"><div class="panel-heading"><div><h2>Sesije i povijest ruta</h2><p class="muted">Otvoreni nacrti istječu sedam dana nakon zadnje promjene, a završene sesije sedam dana nakon završetka.</p></div></div><div id="navigation-list" class="item-list"><p class="empty">Odaberite osobu.</p></div><div id="navigation-pagination" class="pagination"></div></article>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

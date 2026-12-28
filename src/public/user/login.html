@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prijava skrbnika | SmartStick</title>
+  <link rel="stylesheet" href="/user/assets/user.css">
+  <script src="/user/assets/login.js" defer></script>
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">S</span><span>SmartStick</span></div>
+    <p class="eyebrow">PROSTOR ZA SKRBNIKE</p>
+    <h1>Dobro došli</h1>
+    <p class="muted">Prijavite se kako biste pregledali osobe i informacije za koje imate dopuštenje.</p>
+    <form id="login-form" class="form-stack" method="post" action="/api/auth/user-web-login">
+      <label>E-adresa<input type="email" name="email" autocomplete="username" required maxlength="254"></label>
+      <label>Lozinka<input type="password" name="password" autocomplete="current-password" required maxlength="72"></label>
+      <p id="login-error" class="notice error" role="alert" hidden></p>
+      <button type="submit" class="button primary">Prijavi se</button>
+    </form>
+    <p class="login-foot">Registracija nije omogućena. Za korisnički račun obratite se administratoru.</p>
+  </main>
+</body>
+</html>

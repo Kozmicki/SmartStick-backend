@@ -1,0 +1,177 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { randomBytes } = require('node:crypto');
+const mongoose = require('mongoose');
+const { createApp } = require('../src/app');
+const { createInitialAdmin } = require('../src/services/bootstrap-admin');
+const User = require('../src/models/user');
+const Session = require('../src/models/session');
+const Person = require('../src/models/person');
+const Device = require('../src/models/device');
+const UserPersonAccess = require('../src/models/user-person-access');
+const Consent = require('../src/models/consent');
+const Location = require('../src/models/location');
+const { NavigationSession, RETENTION_MS } = require('../src/models/navigation-session');
+
+function encodeShape(points) {
+  let previous = [0, 0];
+  return points.map((point) => point.map((value, index) => {
+    const current = Math.round(value * 1e6);
+    let delta = current - previous[index];
+    previous[index] = current;
+    delta = delta < 0 ? -delta * 2 - 1 : delta * 2;
+    let encoded = '';
+    while (delta >= 32) {
+      encoded += String.fromCharCode((delta % 32 | 32) + 63);
+      delta = Math.floor(delta / 32);
+    }
+    return encoded + String.fromCharCode(delta + 63);
+  }).join('')).join('');
+}
+
+test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
+  skip: !process.env.TEST_MONGODB_URI && 'Za integracijski test postavite TEST_MONGODB_URI'
+}, async () => {
+  const databaseName = `smartstick_test_${randomBytes(12).toString('hex')}`;
+  const previousNominatim = process.env.NOMINATIM_URL;
+  const previousValhalla = process.env.VALHALLA_URL;
+  delete process.env.NOMINATIM_URL;
+  delete process.env.VALHALLA_URL;
+  let server;
+  let provider;
+  let connected = false;
+  let providerMode = 'valid';
+  let routeBody;
+  try {
+    await mongoose.connect(process.env.TEST_MONGODB_URI, { dbName: databaseName, serverSelectionTimeoutMS: 5000 });
+    connected = true;
+    await Promise.all([User, Session, Device, UserPersonAccess, Consent, Location, NavigationSession].map((model) => model.createIndexes()));
+    await createInitialAdmin({ name: 'Ana', surname: 'Ivić', email: 'admin@example.com', password: 'sigurnalozinka123' });
+    server = createApp().listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const request = (path, method = 'GET', token, body) => fetch(`${base}${path}`, {
+      method,
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    });
+    const login = async (email, password) => {
+      const response = await request('/api/auth/login', 'POST', null, { email, password });
+      assert.equal(response.status, 200);
+      return (await response.json()).token;
+    };
+    const adminToken = await login('admin@example.com', 'sigurnalozinka123');
+    const createUser = async (email) => {
+      const response = await request('/api/users', 'POST', adminToken, { name: 'Ivo', surname: 'Ivić', email, password: 'drugalozinka123' });
+      assert.equal(response.status, 201);
+      return (await response.json()).user;
+    };
+    const user = await createUser('nav@example.com');
+    const other = await createUser('other@example.com');
+    const userToken = await login('nav@example.com', 'drugalozinka123');
+    const otherToken = await login('other@example.com', 'drugalozinka123');
+    const person = await Person.create({ name: 'Marko', surname: 'Marić' });
+    const device = await Device.create({ deviceId: 'navigacijski-test', serialNumber: 'nav-1', tokenHash: randomBytes(32).toString('hex'), assignedPersonId: person._id });
+    await Location.create({ personId: person._id, deviceId: device._id, latitude: 43.055, longitude: 17.43, source: 'simulation', timestamp: new Date() });
+    const personId = String(person._id);
+    const destination = { label: 'Dvorana', point: { latitude: 43.056, longitude: 17.431 } };
+    const createGrant = async (userId, permissions) => {
+      const response = await request('/api/access', 'POST', adminToken, { userId, personId, permissions });
+      assert.equal(response.status, 201);
+      return (await response.json()).record._id;
+    };
+    let grantId = await createGrant(user.id, ['person:read', 'location:read']);
+    assert.equal((await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).status, 404);
+    assert.equal((await request('/api/navigation/sessions', 'POST', userToken, { personId, destination })).status, 404);
+    assert.equal((await request(`/api/access/${grantId}`, 'DELETE', adminToken)).status, 200);
+    grantId = await createGrant(user.id, ['person:read', 'location:read', 'navigation:read']);
+    assert.equal((await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).status, 200);
+    assert.equal((await request('/api/navigation/sessions', 'POST', userToken, { personId, destination })).status, 404);
+    assert.equal((await request(`/api/access/${grantId}`, 'DELETE', adminToken)).status, 200);
+    grantId = await createGrant(user.id, ['person:read', 'location:read', 'navigation:read', 'navigation:write']);
+    await createGrant(other.id, ['person:read', 'location:read', 'navigation:read', 'navigation:write']);
+
+    const services = await (await request('/api/navigation/services', 'GET', userToken)).json();
+    assert.deepEqual(services, { nominatimConfigured: false, valhallaConfigured: false });
+    assert.equal((await request('/api/navigation/geocode', 'POST', userToken, { personId, query: 'Dvorana' })).status, 503);
+    const before = Date.now();
+    const created = await request('/api/navigation/sessions', 'POST', userToken, { personId, destination });
+    assert.equal(created.status, 201);
+    const session = (await created.json()).session;
+    assert.equal(session.status, 'draft');
+    assert.equal(session.origin.source, 'simulation');
+    assert.equal(session.route, undefined);
+    assert.ok(new Date(session.expiresAt).getTime() >= before + RETENTION_MS);
+    assert.ok(new Date(session.expiresAt).getTime() <= Date.now() + RETENTION_MS);
+    assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'GET', otherToken)).status, 404);
+    assert.equal((await request(`/api/navigation/sessions/${session._id}/route`, 'POST', userToken)).status, 503);
+    assert.equal((await NavigationSession.findById(session._id)).status, 'draft');
+    assert.equal((await request('/api/navigation/sessions', 'POST', userToken, {
+      personId, destination: { ...destination, point: { latitude: 91, longitude: 1 } }
+    })).status, 400);
+
+    process.env.NOMINATIM_URL = 'https://example.com';
+    process.env.VALHALLA_URL = 'http://example.com';
+    assert.equal((await request('/api/navigation/geocode', 'POST', userToken, { personId, query: 'Dvorana' })).status, 503);
+    assert.equal((await request(`/api/navigation/sessions/${session._id}/route`, 'POST', userToken)).status, 503);
+
+    provider = http.createServer(async (req, res) => {
+      if (providerMode === 'redirect') {
+        res.writeHead(302, { location: 'http://example.com/' });
+        return res.end();
+      }
+      res.setHeader('content-type', 'application/json');
+      if (req.url.startsWith('/search?')) return res.end(JSON.stringify([{ lat: '43.056', lon: '17.431', display_name: 'Dvorana, Ploče' }]));
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      routeBody = JSON.parse(raw);
+      return res.end(JSON.stringify({ trip: { summary: { length: 1.2, time: 600 }, legs: [{ shape: providerMode === 'invalid' ? '!' : encodeShape([[43.055, 17.43], [43.056, 17.431]]) }] } }));
+    }).listen(0, '127.0.0.1');
+    await new Promise((resolve) => provider.once('listening', resolve));
+    process.env.NOMINATIM_URL = `http://127.0.0.1:${provider.address().port}`;
+    process.env.VALHALLA_URL = process.env.NOMINATIM_URL;
+    const results = await (await request('/api/navigation/geocode', 'POST', userToken, { personId, query: 'Dvorana' })).json();
+    assert.deepEqual(results.results[0], { latitude: 43.056, longitude: 17.431, label: 'Dvorana, Ploče' });
+    providerMode = 'redirect';
+    assert.equal((await request(`/api/navigation/sessions/${session._id}/route`, 'POST', userToken)).status, 503);
+    providerMode = 'invalid';
+    assert.equal((await request(`/api/navigation/sessions/${session._id}/route`, 'POST', userToken)).status, 502);
+    providerMode = 'valid';
+    const planned = await request(`/api/navigation/sessions/${session._id}/route`, 'POST', userToken);
+    assert.equal(planned.status, 200);
+    const plannedSession = (await planned.json()).session;
+    assert.equal(plannedSession.status, 'planned');
+    assert.deepEqual(plannedSession.route.points, [{ latitude: 43.055, longitude: 17.43 }, { latitude: 43.056, longitude: 17.431 }]);
+    assert.equal(plannedSession.route.distanceMeters, 1200);
+    assert.equal(routeBody.costing, 'pedestrian');
+    const listed = await (await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).json();
+    assert.equal(listed.sessions[0].route.points, undefined);
+    assert.equal((await request(`/api/navigation/sessions/${session._id}/route`, 'POST', userToken)).status, 409);
+
+    const finished = await (await request(`/api/navigation/sessions/${session._id}/finish`, 'POST', userToken)).json();
+    assert.equal(finished.session.status, 'finished');
+    assert.equal(new Date(finished.session.expiresAt).getTime() - new Date(finished.session.finishedAt).getTime(), RETENTION_MS);
+    assert.equal((await request(`/api/access/${grantId}`, 'DELETE', adminToken)).status, 200);
+    assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'GET', userToken)).status, 404);
+    assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'DELETE', userToken)).status, 404);
+    await createGrant(user.id, ['person:read', 'location:read', 'navigation:read', 'navigation:write']);
+    await NavigationSession.updateOne({ _id: session._id }, { expiresAt: new Date(Date.now() - 1000) });
+    assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'GET', userToken)).status, 404);
+    const expiredList = await (await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).json();
+    assert.equal(expiredList.sessions.length, 0);
+    const indexes = await NavigationSession.collection.indexes();
+    assert.ok(indexes.some((index) => index.key.expiresAt === 1 && index.expireAfterSeconds === 0));
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    if (provider) await new Promise((resolve) => provider.close(resolve));
+    if (connected) {
+      await mongoose.connection.dropDatabase();
+      await mongoose.disconnect();
+    }
+    if (previousNominatim === undefined) delete process.env.NOMINATIM_URL;
+    else process.env.NOMINATIM_URL = previousNominatim;
+    if (previousValhalla === undefined) delete process.env.VALHALLA_URL;
+    else process.env.VALHALLA_URL = previousValhalla;
+  }
+});

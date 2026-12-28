@@ -10,6 +10,11 @@ const { createGrantRouter } = require('./routes/grants');
 const UserPersonAccess = require('./models/user-person-access');
 const Consent = require('./models/consent');
 const { adminPages, adminApi } = require('./routes/admin');
+const locationRoutes = require('./routes/locations');
+const notificationRoutes = require('./routes/notifications');
+const { userPages } = require('./routes/user-pages');
+const mapConfig = require('./routes/map-config');
+const navigationRoutes = require('./routes/navigation');
 
 function createApp({ getDatabaseState = () => mongoose.connection.readyState } = {}) {
   const app = express();
@@ -32,8 +37,13 @@ function createApp({ getDatabaseState = () => mongoose.connection.readyState } =
   app.use('/api/devices', deviceRoutes);
   app.use('/api/access', createGrantRouter(UserPersonAccess));
   app.use('/api/consents', createGrantRouter(Consent, { consent: true }));
+  app.use('/api/locations', locationRoutes);
+  app.use('/api/notifications', notificationRoutes);
+  app.use('/api/map', mapConfig);
+  app.use('/api/navigation', navigationRoutes);
   app.use('/api/admin', adminApi);
   app.use('/admin', adminPages);
+  app.use('/user', userPages);
 
   app.use((req, res) => {
     res.status(404).json({ poruka: 'Tražena adresa nije pronađena.' });
