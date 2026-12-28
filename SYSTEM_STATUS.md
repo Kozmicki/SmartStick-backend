@@ -8,6 +8,7 @@ Pregled: 28. prosinca 2026. Ovo je razvojni sustav, **nije sigurno navigacijsko 
 - **Primitak telemetrije i upozorenja:** validacija telemetrije, provjera aktivnog uređaja i pridružene osobe, deduplikacija SOS/pad događaja i obavijesti za ovlaštene skrbnike testirani su u izoliranoj bazi. To **nije** test fizičkog SOS-a, detekcije pada ili stvarne dostave na telefon. Vidjeti `src/routes/device-telemetry.js`, `src/middleware/device-auth.js` i `tests/realtime.integration.test.js`.
 - **Osnovna simulacija firmwarea:** host testovi prolaze za identitet, privatne IPv4 adrese, GPS simulator, filtar i geometriju rute, simulirane motore, simulirani mikrofon i posljednju lokaciju. To nisu testovi fizičkih modula. Vidjeti `SmartStick-Firmware/test/host/` i [izvještaj testiranja](TEST_REPORT.md).
 - **Ispravak zapisa „Odvedime”:** parser prihvaća ovaj konkretni spojeni oblik bez izmjene teksta odredišta; dvosmisleni rezultati i dalje se odbijaju. Integracijski test koristi zamjenske servise. Vidjeti `src/services/voice-commands.js` i `tests/navigation.integration.test.js`.
+- **Uljudni oblici naredbi:** podržani su „molim”, „molim te”, „molim vas” ispred postojeće naredbe te „možeš/možete li me odvesti do/na …”. Testiran je i primjer niječne naredbe bez stvaranja rute. To ne potvrđuje točnost prepoznavanja govora ni ispravnost odredišta.
 
 ## Djelomično implementirano
 

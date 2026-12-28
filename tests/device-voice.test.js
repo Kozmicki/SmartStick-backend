@@ -26,7 +26,14 @@ test('izdvaja odredište iz podržanih hrvatskih naredbi', () => {
   assert.equal(extractDestination('ODVEDIME NA Dvoranu!'), 'Dvoranu');
   assert.equal(extractDestination('Želim ići na autobusni kolodvor.'), 'autobusni kolodvor');
   assert.equal(extractDestination('Postavi odredište na ljekarnu.'), 'ljekarnu');
+  assert.equal(extractDestination('Molim te, odvedi me do Vladimira Nazora 43, Ploče.'), 'Vladimira Nazora 43, Ploče');
+  assert.equal(extractDestination('MOLIM VAS MOŽETE LI ME ODVESTI DO Dvorane?'), 'Dvorane');
+  assert.equal(extractDestination('Možeš li me odvesti na autobusni kolodvor?'), 'autobusni kolodvor');
+  assert.equal(extractDestination('Molim, želim ići do ljekarne.'), 'ljekarne');
   assert.equal(extractDestination('Danas je lijepo vrijeme.'), null);
+  assert.equal(extractDestination('Molim te, nemoj me odvesti do dvorane.'), null);
+  assert.equal(extractDestination('Ne možeš li me odvesti do dvorane?'), null);
+  assert.equal(extractDestination('Možeš li me odvesti do?'), null);
   assert.equal(extractDestination('Odvedimen do dvorane.'), null);
   assert.equal(extractDestination('Odvedime do.'), null);
   assert.equal(extractDestination(`odvedi me do ${'x'.repeat(201)}`), null);

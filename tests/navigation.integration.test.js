@@ -334,7 +334,13 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.equal((await unrecognizedVoice.json()).code, 'DESTINATION_COMMAND_NOT_RECOGNIZED');
     assert.equal(await NavigationSession.countDocuments({ deviceId: device._id }), 0);
 
-    voiceTranscript = 'Odvedime do Dvorane';
+    voiceTranscript = 'Molim te, nemoj me odvesti do Dvorane';
+    const negatedVoice = await requestVoice(deviceToken);
+    assert.equal(negatedVoice.status, 422);
+    assert.equal((await negatedVoice.json()).code, 'DESTINATION_COMMAND_NOT_RECOGNIZED');
+    assert.equal(await NavigationSession.countDocuments({ deviceId: device._id }), 0);
+
+    voiceTranscript = 'Molim te, možeš li me odvesti do Dvorane?';
     providerMode = 'valid';
     const createdByVoice = await requestVoice(deviceToken);
     assert.equal(createdByVoice.status, 201);
