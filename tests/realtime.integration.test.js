@@ -19,6 +19,7 @@ const Location = require('../src/models/location');
 const Notification = require('../src/models/notification');
 const SensorReading = require('../src/models/sensor-reading');
 const { NavigationSession } = require('../src/models/navigation-session');
+const { SystemActivity } = require('../src/models/system-activity');
 
 async function connectedSocket(url, token, headers = {}) {
   const socket = createSocket(url, {
@@ -88,7 +89,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     connected = true;
     await Promise.all([
       User, Session, Person, Device, UserPersonAccess, Consent, Location,
-      Notification, SensorReading, NavigationSession
+      Notification, SensorReading, NavigationSession, SystemActivity
     ].map((model) => model.createIndexes()));
     await createInitialAdmin({
       name: 'Ana', surname: 'Ivić', email: 'admin@example.com', password: 'sigurnalozinka123'
@@ -147,6 +148,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       gpsIntervalSeconds: 30,
       sensorIntervalSeconds: 60
     });
+    assert.equal(await SystemActivity.countDocuments({ type: 'device_online', deviceId: device._id }), 1);
     const deviceStatus = await request('/api/device/status', 'GET', deviceToken);
     assert.equal(deviceStatus.status, 200);
     assert.equal((await deviceStatus.json()).status, 'online');
@@ -490,6 +492,20 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     });
     assert.equal(duplicate.status, 200);
     assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:test-event-1` }), 1);
+    assert.equal(await SystemActivity.countDocuments({ type: 'sos', deviceId: device._id }), 1);
+    const unassignedPerson = await Person.create({ name: 'Test', surname: 'Bezovlasti' });
+    const isolatedToken = randomBytes(32).toString('base64url');
+    const isolatedDevice = await Device.create({
+      deviceId: 'bez-skrbnika',
+      serialNumber: 'bez-skrbnika',
+      tokenHash: createHash('sha256').update(isolatedToken).digest('hex'),
+      assignedPersonId: unassignedPerson._id
+    });
+    assert.equal((await request('/api/device/telemetry', 'POST', isolatedToken, {
+      alerts: [{ type: 'fall', eventId: 'fall-without-recipients' }]
+    })).status, 200);
+    assert.equal(await Notification.countDocuments({ deviceId: isolatedDevice._id }), 0);
+    assert.equal(await SystemActivity.countDocuments({ type: 'fall', deviceId: isolatedDevice._id }), 1);
 
     const sensorHistory = await request(`/api/sensors?personId=${personId}`, 'GET', userToken);
     assert.equal(sensorHistory.status, 200);
@@ -510,6 +526,9 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     await realtime.sweepOfflineDevices();
     assert.equal((await offlineEvent).status, 'offline');
     assert.equal((await Device.findById(device._id)).status, 'offline');
+    assert.equal(await SystemActivity.countDocuments({ type: 'device_offline', deviceId: device._id }), 1);
+    await realtime.sweepOfflineDevices();
+    assert.equal(await SystemActivity.countDocuments({ type: 'device_offline', deviceId: device._id }), 1);
 
     await UserPersonAccess.updateOne(
       { userId: user.id, personId: person._id },
@@ -520,6 +539,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       location: { latitude: 43.054, longitude: 17.434 }
     });
     assert.equal(afterRevocation.status, 200);
+    assert.equal(await SystemActivity.countDocuments({ type: 'device_online', deviceId: device._id }), 2);
     await assert.rejects(revokedLocationEvent, /Isteklo je čekanje/);
     assert.equal((await realtime.io.in(`person:${personId}:location`).fetchSockets()).length, 0);
 

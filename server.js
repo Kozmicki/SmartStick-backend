@@ -12,6 +12,7 @@ const Location = require('./src/models/location');
 const Notification = require('./src/models/notification');
 const { NavigationSession } = require('./src/models/navigation-session');
 const SensorReading = require('./src/models/sensor-reading');
+const { SystemActivity } = require('./src/models/system-activity');
 const { createRealtime } = require('./src/services/realtime');
 const { watchSimulatedLocations } = require('./src/services/simulated-location-events');
 const { createWhisperService } = require('./src/services/whisper');
@@ -23,7 +24,7 @@ async function start() {
     console.error(JSON.stringify({ razina: 'pogreška', događaj: 'pogreška_baze' }));
   });
   await mongoose.connect(config.mongoUri, { serverSelectionTimeoutMS: 10000 });
-  await Promise.all([User, Session, Device, UserPersonAccess, Consent, Location, Notification, NavigationSession, SensorReading].map((model) => model.createIndexes()));
+  await Promise.all([User, Session, Device, UserPersonAccess, Consent, Location, Notification, NavigationSession, SensorReading, SystemActivity].map((model) => model.createIndexes()));
   console.log(JSON.stringify({ razina: 'info', događaj: 'baza_povezana' }));
 
   const realtime = createRealtime();

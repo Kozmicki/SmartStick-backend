@@ -69,7 +69,11 @@ Lozinka mora imati najmanje 12 znakova i najviše 72 UTF-8 bajta. Alat sprema sa
 
 ## Administratorsko sučelje
 
-Nakon pokretanja poslužitelja otvorite `/admin` na njegovoj adresi, primjerice `http://localhost:3000/admin` pri lokalnom razvoju, i prijavite se administratorskim računom. Sučelje obuhvaća nadzornu ploču, korisnike, osobe, uređaje, povezivanja, ovlasti i evidentirane privole. Prikaz administratorskih aktivnosti i upozorenja još nije implementiran.
+Nakon pokretanja poslužitelja otvorite `/admin` na njegovoj adresi, primjerice `http://localhost:3000/admin` pri lokalnom razvoju, i prijavite se administratorskim računom. Sučelje obuhvaća nadzornu ploču, korisnike, osobe, uređaje, povezivanja, ovlasti i evidentirane privole.
+
+Nadzorna ploča prikazuje primljene SOS signale i dojave mogućeg pada, promjene mrežnog stanja uređaja te uspješne administratorske promjene korisnika, osoba, uređaja, ovlasti i privola. Prikazuju se vrsta, vrijeme i, za događaje uređaja, interni identifikator uređaja; ne pohranjuju se imena, adrese ni koordinate u dnevnik aktivnosti. Navigacijski događaji nisu uključeni. Popis se osvježava svakih 30 sekundi dok je nadzorna ploča vidljiva. Bilježenje počinje uključivanjem ove verzije i ne popunjava ranije događaje. Događaji stariji od sedam dana isključuju se iz prikaza, a MongoDB ih fizički briše naknadno.
+
+Bilježenje nije transakcijski ni zajamčeno potpun revizijski dnevnik: pogreške upisa bilježe se u zapisniku poslužitelja, ali ne poništavaju uspješnu radnju. Sam prikaz nije sustav hitnog obavještavanja i ne zamjenjuje provjeru isporuke obavijesti.
 
 Administratorska stranica i njezina skripta zahtijevaju prijavu i ulogu `admin`; stranica za prijavu dostupna je bez prijave. Prijava preglednika koristi `HttpOnly`, `SameSite=Strict` kolačić, a ne pohranu tokena u JavaScriptu. Za promjene putem kolačića potreban je zahtjev s HTTP zaglavljem `X-SmartStick-Request: 1`; aplikacija ne dopušta CORS pristup drugim izvorima. U produkciji je kolačić označen `Secure`, pa je za pristup potreban HTTPS. Pristupne podatke, tokene uređaja i kolačiće potrebno je čuvati kao tajne.
 
@@ -133,6 +137,7 @@ Otvoreni nacrti i planirane rute istječu sedam dana nakon posljednje promjene, 
 - `POST /api/users` administratoru omogućuje kreiranje skrbnika (`name`, `surname`, `email`, `password`). Novi račun uvijek ima ulogu `user`.
 - `PATCH /api/users/:id` administratoru omogućuje promjenu imena, prezimena, e-adrese, telefona i statusa skrbnika. Uloga se ne može mijenjati ovom rutom.
 - `GET /api/admin/dashboard` administratoru vraća broj korisnika, aktivnih osoba, uređaja te aktivnih uređaja na mreži i izvan mreže.
+- `GET /api/admin/activity?page=1` administratoru vraća do 10 događaja iz posljednjih sedam dana te `page` i `hasMore`.
 - `GET /api/locations?personId=<id>&page=1` vraća povijest lokacija osobe za koju postoje ovlasti pregleda osobe i lokacije.
 - `GET /api/notifications?page=1` vraća samo vlastite obavijesti za aktivne osobe za koje postoje ovlasti pregleda osobe i obavijesti. `PATCH /api/notifications/:id/read` označava dostupnu obavijest kao pročitanu.
 - `GET /api/map/config` skrbniku javlja postoji li lokalni direktorij pločica i je li pripremljen lokalni vektorski stil.

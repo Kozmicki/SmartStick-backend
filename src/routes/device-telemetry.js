@@ -1,5 +1,4 @@
 const express = require('express');
-const Device = require('../models/device');
 const Location = require('../models/location');
 const Notification = require('../models/notification');
 const SensorReading = require('../models/sensor-reading');
@@ -7,6 +6,8 @@ const { NavigationSession } = require('../models/navigation-session');
 const { validPoint, validRoute, simplifyRouteForDevice } = require('../services/navigation-providers');
 const { checkNavigationArrivals, checkNavigationDepartures } = require('../services/navigation-arrivals');
 const { permittedAlertRecipients } = require('../services/notification-recipients');
+const { recordDeviceHeartbeat } = require('../services/device-heartbeat');
+const { alertActivityKey, recordSystemActivity } = require('../services/system-activity');
 const { requireDeviceAuth } = require('../middleware/device-auth');
 const { validText } = require('../utils/inputs');
 
@@ -60,19 +61,6 @@ function validAlerts(alerts) {
     ids.add(alert.eventId);
     return true;
   });
-}
-
-async function recordDeviceHeartbeat(device, updates = {}) {
-  return Device.findOneAndUpdate(
-    {
-      _id: device._id,
-      tokenHash: device.tokenHash,
-      isActive: true,
-      assignedPersonId: device.assignedPersonId
-    },
-    { $set: { status: 'online', lastSeen: new Date(), ...updates } },
-    { returnDocument: 'after', runValidators: true }
-  );
 }
 
 async function refreshDeviceHeartbeat(device, realtime) {
@@ -220,6 +208,10 @@ function createDeviceTelemetryRouter(realtime) {
     }
 
     for (const alert of body.alerts || []) {
+      await recordSystemActivity(alert.type, {
+        deviceId: device._id,
+        dedupeKey: alertActivityKey(device._id, alert.eventId)
+      });
       const recipients = await permittedAlertRecipients(device.assignedPersonId);
       for (const recipient of recipients) {
         const sourceEventId = `${device._id}:${alert.eventId}`;

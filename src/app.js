@@ -18,6 +18,7 @@ const navigationRoutes = require('./routes/navigation');
 const sensorRoutes = require('./routes/sensors');
 const { createDeviceTelemetryRouter } = require('./routes/device-telemetry');
 const { createDeviceVoiceRouter } = require('./routes/device-voice');
+const { trackAdminActivity } = require('./middleware/admin-activity');
 
 function createApp({
   getDatabaseState = () => mongoose.connection.readyState,
@@ -42,11 +43,11 @@ function createApp({
   });
 
   app.use('/api/auth', createAuthRouter());
-  app.use('/api/users', userRoutes);
-  app.use('/api/persons', personRoutes);
-  app.use('/api/devices', deviceRoutes);
-  app.use('/api/access', createGrantRouter(UserPersonAccess));
-  app.use('/api/consents', createGrantRouter(Consent, { consent: true }));
+  app.use('/api/users', trackAdminActivity, userRoutes);
+  app.use('/api/persons', trackAdminActivity, personRoutes);
+  app.use('/api/devices', trackAdminActivity, deviceRoutes);
+  app.use('/api/access', trackAdminActivity, createGrantRouter(UserPersonAccess));
+  app.use('/api/consents', trackAdminActivity, createGrantRouter(Consent, { consent: true }));
   app.use('/api/locations', locationRoutes);
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/map', mapConfig);

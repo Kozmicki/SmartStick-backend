@@ -3,6 +3,7 @@ const cookie = require('cookie');
 const authService = require('./auth');
 const { canReadPerson } = require('./person-access');
 const Device = require('../models/device');
+const { recordSystemActivity } = require('./system-activity');
 
 const DEVICE_OFFLINE_AFTER_MS = 2 * 60 * 1000;
 const DEVICE_STATUS_INTERVAL_MS = 30 * 1000;
@@ -184,7 +185,10 @@ function createRealtime() {
         { $set: { status: 'offline' } },
         { returnDocument: 'after' }
       );
-      if (changed?.assignedPersonId) await publishDevice(changed.assignedPersonId, changed);
+      if (changed) {
+        await recordSystemActivity('device_offline', { deviceId: changed._id });
+        if (changed.assignedPersonId) await publishDevice(changed.assignedPersonId, changed);
+      }
     }));
   }
 

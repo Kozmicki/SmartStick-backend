@@ -3,7 +3,9 @@ const path = require('node:path');
 const User = require('../models/user');
 const Device = require('../models/device');
 const Person = require('../models/person');
+const { SystemActivity, RETENTION_SECONDS } = require('../models/system-activity');
 const { requireAdminPage, requireAuth, requireRole } = require('../middleware/auth');
+const { pageNumber } = require('../utils/inputs');
 
 const pages = express.Router();
 const api = express.Router();
@@ -24,6 +26,16 @@ api.get('/dashboard', requireAuth, requireRole('admin'), async (req, res) => {
     Device.countDocuments({ isActive: true, status: 'offline' })
   ]);
   res.json({ users, persons, devices, online, offline });
+});
+
+api.get('/activity', requireAuth, requireRole('admin'), async (req, res) => {
+  const page = pageNumber(req.query.page);
+  if (!page) return res.status(400).json({ poruka: 'Unesite valjan broj stranice.' });
+  const activities = await SystemActivity.find({
+    createdAt: { $gte: new Date(Date.now() - RETENTION_SECONDS * 1000) }
+  }).select('type deviceId createdAt').sort({ createdAt: -1, _id: -1 })
+    .skip((page - 1) * 10).limit(11).lean();
+  return res.json({ activities: activities.slice(0, 10), page, hasMore: activities.length > 10 });
 });
 
 module.exports = { adminPages: pages, adminApi: api };

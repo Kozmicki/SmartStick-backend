@@ -24,6 +24,28 @@ const dialogError = document.querySelector('#dialog-error');
 const dialogSubmit = document.querySelector('#dialog-submit');
 const message = document.querySelector('#message');
 let submitting = false;
+let activityPage = 1;
+let dashboardRefreshInProgress = false;
+
+const activityLabels = {
+  sos: 'Primljen SOS signal',
+  fall: 'Prijavljen mogući pad',
+  device_online: 'Uređaj se povezao',
+  device_offline: 'Uređaj je izvan mreže',
+  user_created: 'Korisnički račun dodan',
+  user_updated: 'Korisnički račun promijenjen',
+  person_created: 'Osoba dodana',
+  person_updated: 'Podaci osobe promijenjeni',
+  device_created: 'Uređaj dodan',
+  device_updated: 'Podaci uređaja promijenjeni',
+  device_config_updated: 'Postavke uređaja promijenjene',
+  device_assignment_updated: 'Povezivanje uređaja promijenjeno',
+  device_token_rotated: 'Token uređaja zamijenjen',
+  access_created: 'Ovlast dodijeljena',
+  access_revoked: 'Ovlast opozvana',
+  consent_created: 'Privola evidentirana',
+  consent_revoked: 'Privola opozvana'
+};
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -178,10 +200,45 @@ async function loadList(key) {
 }
 
 async function loadDashboard() {
-  const stats = await api('/api/admin/dashboard');
+  const [stats] = await Promise.all([api('/api/admin/dashboard'), loadActivities()]);
   for (const key of ['users', 'persons', 'devices', 'online', 'offline']) {
     document.querySelector(`#stat-${key}`).textContent = stats[key];
   }
+}
+
+async function loadActivities() {
+  const list = document.querySelector('#activity-list');
+  let data;
+  try {
+    data = await api(`/api/admin/activity?page=${activityPage}`);
+  } catch (error) {
+    list.replaceChildren(node('p', 'Događaje nije moguće učitati.', 'empty'));
+    throw error;
+  }
+  if (!data.activities.length) {
+    list.replaceChildren(node('p', 'Nema zabilježenih događaja.', 'empty'));
+  } else {
+    list.replaceChildren(...data.activities.map((activity) => {
+      const item = node('div', undefined, 'activity-item');
+      const content = node('div');
+      const label = activityLabels[activity.type] || 'Nepoznat događaj';
+      content.append(node('strong', label));
+      if (activity.deviceId) content.append(node('p', `Uređaj: ${activity.deviceId}`, 'muted'));
+      const timestamp = node('time', new Date(activity.createdAt).toLocaleString('hr-HR'), 'muted');
+      timestamp.dateTime = activity.createdAt;
+      item.append(content, timestamp);
+      return item;
+    }));
+  }
+  const previous = actionButton('Prethodna', 'activity-page', '');
+  previous.dataset.direction = '-1';
+  previous.disabled = activityPage <= 1;
+  const next = actionButton('Sljedeća', 'activity-page', '');
+  next.dataset.direction = '1';
+  next.disabled = !data.hasMore;
+  document.querySelector('#activity-pagination').replaceChildren(
+    node('span', `Stranica ${data.page}`), previous, next
+  );
 }
 
 async function loadSection(section) {
@@ -412,6 +469,18 @@ dialog.addEventListener('close', () => {
   }
 });
 window.addEventListener('hashchange', navigate);
+window.setInterval(async () => {
+  const section = window.location.hash.slice(1) || 'dashboard';
+  if (document.hidden || section !== 'dashboard' || dashboardRefreshInProgress) return;
+  dashboardRefreshInProgress = true;
+  try {
+    await loadDashboard();
+  } catch (error) {
+    notify(`Osvježavanje pregleda nije uspjelo: ${error.message}`, true);
+  } finally {
+    dashboardRefreshInProgress = false;
+  }
+}, 30000);
 
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
@@ -421,7 +490,11 @@ document.addEventListener('click', async (event) => {
   try {
     if (action === 'close-dialog') return dialog.close();
     if (button.dataset.refresh) return await loadSection(button.dataset.refresh);
-    if (action === 'page') {
+    if (action === 'activity-page') {
+      const previousPage = activityPage;
+      activityPage += Number(button.dataset.direction);
+      try { await loadActivities(); } catch (error) { activityPage = previousPage; throw error; }
+    } else if (action === 'page') {
       pages[id] += Number(button.dataset.direction);
       try { await loadList(id); } catch (error) { pages[id] -= Number(button.dataset.direction); throw error; }
     } else if (action === 'create-user') userForm();

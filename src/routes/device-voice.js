@@ -1,5 +1,5 @@
 const express = require('express');
-const Device = require('../models/device');
+const { recordDeviceHeartbeat } = require('../services/device-heartbeat');
 const Location = require('../models/location');
 const Person = require('../models/person');
 const { NavigationSession, RETENTION_MS } = require('../models/navigation-session');
@@ -168,14 +168,7 @@ function createDeviceVoiceRouter({
       });
     }
 
-    const activeDevice = await Device.findOneAndUpdate({
-      _id: req.device._id,
-      tokenHash: req.device.tokenHash,
-      assignedPersonId: req.device.assignedPersonId,
-      isActive: true
-    }, {
-      $set: { status: 'online', lastSeen: now }
-    }, { returnDocument: 'after' });
+    const activeDevice = await recordDeviceHeartbeat(req.device, {}, now);
     if (!activeDevice ||
         !await Person.exists({ _id: req.device.assignedPersonId, isActive: true })) {
       return res.status(401).json({
