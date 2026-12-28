@@ -253,6 +253,10 @@ c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
   src/motors/VibrationManager.cpp test/host/test_vibration.cpp \
   -o /tmp/smartstick_vibration_test
 /tmp/smartstick_vibration_test
+c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
+  src/motors/VibrationManager.cpp test/host/test_voice_feedback.cpp \
+  -o /tmp/smartstick_voice_feedback_test
+/tmp/smartstick_voice_feedback_test
 ```
 
 ## Faza 8 – mikrofon i glasovne naredbe
@@ -261,17 +265,21 @@ c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
 
 Ovlašteni uređaj šalje WAV na `POST /api/device/voice-command`. Backend koristi postojeći Whisper.cpp servis; prepoznate naredbe poput „Odvedi me do …”, „Želim ići do …” i „Postavi odredište na …” daju tekst odredišta. Ruta se stvara automatski samo uz točno jedan geokodirani rezultat, valjanu pješačku rutu i lokaciju tog uređaja staru najviše pet minuta. Kod neprepoznate naredbe, više kandidata, nedostupnih servisa ili zastarjele lokacije ruta se ne stvara. Uređajem pokrenute sesije nemaju pojedinačnog vlasnika i vidljive su samo korisnicima koji za osobu imaju ovlast `navigation:read`; obavijesti o polasku i dolasku šalju se samo korisnicima s pripadajućim ovlastima.
 
-Backend prepoznaje i konkretni spojeni zapis „Odvedime do …”, koji je opažen pri lokalnoj transkripciji. To ne jamči ispravnu transkripciju ostatka naredbe: bez potvrde korisnika može se dobiti neželjeno odredište. Stvarno snimanje treba isprobati na odabranom mikrofonu, a sigurnu povratnu informaciju tek implementirati i testirati.
+Backend prepoznaje i konkretni spojeni zapis „Odvedime do …”, koji je opažen pri lokalnoj transkripciji. To ne jamči ispravnu transkripciju ostatka naredbe: bez potvrde korisnika može se dobiti neželjeno odredište. Stvarno snimanje i vibracijske potvrde treba isprobati na fizičkoj opremi.
 
 Za planirani INMP441 postoji eksperimentalni `I2sMicrophone`, koji prima I2S uzorke na 16 kHz. Kod tipke, snimanja i slanja backendu povezan je s glavnom petljom, ali **stvarni način je zadano isključen** i nije provjeren na fizičkoj opremi. Simulacija i dalje jednom šalje testnu tišinu.
 
 Stvarni način zahtijevao bi isključivanje simulacije, izričito uključivanje `SMARTSTICK_EXPERIMENTAL_VOICE_ENABLED` te odabir zasebnih pinova mikrofona i tipke u lokalnoj konfiguraciji. Zadane vrijednosti pinova su `-1`, a nevaljani, rezervirani ili međusobno preklopljeni pinovi, uključujući pinove motora, odbijaju se. Tipka koristi interni pull-up i aktivna je na niskoj razini; odabir lijevog/desnog I2S kanala mora odgovarati stvarnom modulu. Ova provjera ne potvrđuje ožičenje ni sigurnost konkretne pločice. Ne uključivati način rada prije potvrde hardvera i testiranja u kontroliranim uvjetima.
 
-Snimanje se pokreće jednim stabilnim pritiskom tipke; držanje tipke ne pokreće ponovne snimke. I2S prijem uključuje se tek tijekom snimanja te se nakon njega isključuje. Ako nema veze s backendom, dovoljno memorije, valjanog zvuka ili uspješnog odgovora, naredba ne dobiva potvrdu uspjeha. Nakon većine pogrešaka moguć je novi pokušaj; nakon kvara zaustavljanja I2S kanala može biti potrebno ponovno pokretanje uređaja. Tijekom obrade glasovne naredbe, koja može trajati do 125 sekundi, ostali uređajski zahtjevi prema backendu čekaju; njihov učinak na navigaciju nije fizički potvrđen. **Zasad se uspjeh i pogreške prijavljuju samo serijskim zapisnikom: vibracijske povratne informacije još nisu povezane.** Korisnik zato ne može samostalno znati sluša li uređaj ili je li naredba uspjela.
+Snimanje se pokreće jednim stabilnim pritiskom tipke; držanje tipke ne pokreće ponovne snimke. I2S prijem uključuje se tek tijekom snimanja te se nakon njega isključuje. Ako nema veze s backendom, dovoljno memorije, valjanog zvuka ili uspješnog odgovora, naredba ne dobiva potvrdu uspjeha. Nakon većine pogrešaka moguć je novi pokušaj; nakon kvara zaustavljanja I2S kanala može biti potrebno ponovno pokretanje uređaja. Tijekom obrade glasovne naredbe, koja može trajati do 125 sekundi, ostali uređajski zahtjevi prema backendu čekaju; njihov učinak na navigaciju nije fizički potvrđen.
+
+Eksperimentalni način predviđa kratke impulse **oba motora**: jedan prije snimanja, dva za prihvaćen odgovor backenda s rutom, tri za neuspjeh. Potvrda uspjeha **ne potvrđuje da je prepoznato željeno odredište**. Početni impuls završava prije početka snimanja. Ako se pojavi navigacijsko upozorenje, ono ima prednost: glasovna potvrda se preskače ili prekida i ne ponavlja naknadno. Potvrda se može preskočiti i ako je druga još u tijeku; pritisak tijekom obrade neće pokrenuti novi impuls. Korisnik zato neće uvijek dobiti glasovnu povratnu informaciju.
+
+U eksperimentalnom stvarnom glasovnom načinu poseban zadatak upravlja motorima kako mrežni poziv u glavnoj petlji ne bi blokirao raspored impulsa. Navigacijsko stanje ipak ovisi o glavnoj petlji i može kasniti; raspoređivanje zadataka, reakcija na prekide i najdulje trajanje impulsa nisu potvrđeni na ESP32. Pri neuspjelom pokretanju ili radu vibro izlaza glasovna tipka se isključuje, a pokušava se zaustaviti motor; zaustavljanje nije zajamčeno kod kvara izlaza. Nakon prekoračenja čekanja početne potvrde isključuju se i vibracijski izlazi do ponovnog pokretanja. Zadani motori su simulirani: tada nema fizičke vibracije. **Ni vibracijske potvrde ni fizičko djelovanje nisu testirani; sustav nije spreman za samostalno kretanje.**
 
 `I2sMicrophone::record` koristi `VoiceCapture` za eksperimentalno ograničeno snimanje u mono PCM WAV: čeka početak signala najviše dvije sekunde, završava nakon oko 0,6 sekundi tišine i odbija snimku dulju od tri sekunde umjesto da je pošalje odrezanu. Zahtijeva pozivateljev spremnik od 96 044 bajta; raspoloživost te memorije na uređaju s uključenim mrežama nije potvrđena. Pogreška čitanja, nedostatak govora, preduga snimka ili premalen spremnik vraćaju različit rezultat i ne daju duljinu za slanje. Radni spremnik briše se pri neuspjehu; nakon uspjeha pozivatelj ga mora obrisati pomoću `clearVoiceBuffer` nakon obrade. To nije jamstvo sigurnog brisanja svih kopija iz memorije.
 
-Detekcija se zasad temelji na fiksnom pragu jakosti, ne na pouzdanom razlikovanju govora od buke: može propustiti tih govor ili prepoznati buku kao govor. Prag, završetak rečenice, upravljanje međuspremnikom i ponašanje u stvarnim uvjetima treba testirati i doraditi prije povezivanja s korisničkim upravljanjem.
+Detekcija se zasad temelji na fiksnom pragu jakosti, ne na pouzdanom razlikovanju govora od buke: može propustiti tih govor ili prepoznati buku kao govor. Prag, završetak rečenice, utjecaj navigacijskih vibracija na mikrofon i ponašanje u stvarnim uvjetima treba testirati i doraditi prije uporabe s korisnicima.
 
 Pretvorba kanala može se provjeriti na računalu:
 

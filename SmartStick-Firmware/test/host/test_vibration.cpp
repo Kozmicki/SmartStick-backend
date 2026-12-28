@@ -14,7 +14,7 @@ struct MotorState {
 
 class FakeMotorOutput : public smartstick::motors::MotorOutput {
  public:
-  FakeMotorOutput() : beginResult(true), beginCount(0) {}
+  FakeMotorOutput() : beginResult(true), writeResult(true), beginCount(0) {}
 
   bool begin() override {
     ++beginCount;
@@ -23,10 +23,11 @@ class FakeMotorOutput : public smartstick::motors::MotorOutput {
 
   bool write(uint8_t leftDuty, uint8_t rightDuty) override {
     states.push_back({leftDuty, rightDuty});
-    return true;
+    return writeResult;
   }
 
   bool beginResult;
+  bool writeResult;
   unsigned int beginCount;
   std::vector<MotorState> states;
 };
@@ -35,6 +36,7 @@ class FakeMotorOutput : public smartstick::motors::MotorOutput {
 
 int main() {
   using smartstick::motors::VibrationManager;
+  using smartstick::motors::VoiceFeedback;
   using smartstick::navigation::DeviationSide;
 
   FakeMotorOutput output;
@@ -61,6 +63,58 @@ int main() {
   assert(output.states.back().left == 0 && output.states.back().right == 0);
   assert(manager.update(DeviationSide::Left, true, 1200));
   assert(output.states.back().left == 180 && output.states.back().right == 0);
+
+  assert(!manager.startVoiceFeedback(VoiceFeedback::Listening, true, 1300));
+  assert(manager.update(DeviationSide::OnRoute, false, 1300));
+  assert(manager.startVoiceFeedback(VoiceFeedback::Listening, false, 1400));
+  assert(manager.update(DeviationSide::OnRoute, false, 1400));
+  assert(output.states.back().left == 180 && output.states.back().right == 180);
+  assert(manager.update(DeviationSide::OnRoute, false, 1520));
+  assert(!manager.voiceFeedbackActive());
+  assert(output.states.back().left == 0 && output.states.back().right == 0);
+
+  assert(manager.startVoiceFeedback(VoiceFeedback::Success, false, 1600));
+  assert(manager.update(DeviationSide::OnRoute, false, 1600));
+  assert(manager.update(DeviationSide::OnRoute, false, 1720));
+  assert(output.states.back().left == 0 && output.states.back().right == 0);
+  assert(manager.update(DeviationSide::OnRoute, false, 1840));
+  assert(output.states.back().left == 180 && output.states.back().right == 180);
+  assert(manager.update(DeviationSide::Right, true, 1850));
+  assert(!manager.voiceFeedbackActive());
+  assert(output.states.back().left == 0 && output.states.back().right == 180);
+  assert(manager.update(DeviationSide::OnRoute, false, 1900));
+  assert(output.states.back().left == 0 && output.states.back().right == 0);
+
+  assert(manager.startVoiceFeedback(VoiceFeedback::Failure, false, UINT32_MAX - 100));
+  assert(manager.update(DeviationSide::OnRoute, false, UINT32_MAX - 100));
+  assert(manager.update(DeviationSide::OnRoute, false, 19));
+  assert(output.states.back().left == 0 && output.states.back().right == 0);
+  assert(manager.update(DeviationSide::OnRoute, false, 139));
+  assert(output.states.back().left == 180 && output.states.back().right == 180);
+  assert(manager.update(DeviationSide::OnRoute, false, 259));
+  assert(output.states.back().left == 0 && output.states.back().right == 0);
+  assert(manager.update(DeviationSide::OnRoute, false, 379));
+  assert(output.states.back().left == 180 && output.states.back().right == 180);
+  assert(manager.update(DeviationSide::OnRoute, false, 499));
+  assert(!manager.voiceFeedbackActive());
+  assert(output.states.back().left == 0 && output.states.back().right == 0);
+
+  assert(manager.startVoiceFeedback(VoiceFeedback::Listening, false, 600));
+  assert(!manager.startVoiceFeedback(VoiceFeedback::Success, false, 600));
+  assert(manager.update(DeviationSide::Unknown, true, 600));
+  assert(!manager.voiceFeedbackActive());
+  assert(output.states.back().left == 0 && output.states.back().right == 0);
+
+  FakeMotorOutput interruptedOutput;
+  VibrationManager interruptedManager(interruptedOutput);
+  assert(interruptedManager.begin());
+  interruptedOutput.writeResult = false;
+  assert(!interruptedManager.update(DeviationSide::Left, true, 0));
+  interruptedOutput.writeResult = true;
+  assert(interruptedManager.update(DeviationSide::OnRoute, false, 10));
+  assert(interruptedOutput.states.size() == 2);
+  assert(interruptedOutput.states.back().left == 0 &&
+         interruptedOutput.states.back().right == 0);
 
   FakeMotorOutput failedOutput;
   failedOutput.beginResult = false;

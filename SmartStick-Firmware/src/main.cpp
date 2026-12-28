@@ -21,6 +21,7 @@
 #include "identity/DeviceIdentity.h"
 #include "motors/MotorOutput.h"
 #include "motors/VibrationManager.h"
+#include "motors/VoiceFeedbackCoordinator.h"
 #include "navigation/DeviationDetector.h"
 #include "navigation/RouteManager.h"
 #include "network/BackendClient.h"
@@ -55,6 +56,7 @@ smartstick::motors::MotorOutput& selectedMotorOutput =
         ? static_cast<smartstick::motors::MotorOutput&>(simulatedMotorOutput)
         : static_cast<smartstick::motors::MotorOutput&>(pwmMotorOutput);
 smartstick::motors::VibrationManager vibrationManager(selectedMotorOutput);
+smartstick::motors::VoiceFeedbackCoordinator voiceFeedback(vibrationManager);
 smartstick::audio::MicrophoneManager microphoneManager;
 smartstick::audio::I2sMicrophone i2sMicrophone;
 smartstick::audio::VoiceButton voiceButton;
@@ -72,6 +74,10 @@ bool gpsSimulationStarted = false;
 bool gpsSimulationCompletionLogged = false;
 bool voiceSimulationAttempted = false;
 std::atomic<bool> voiceTaskRunning(false);
+std::atomic<smartstick::navigation::DeviationSide> vibrationDeviation(
+    smartstick::navigation::DeviationSide::OnRoute);
+std::atomic<bool> vibrationTaskFailed(false);
+bool voiceVibrationTaskCreated = false;
 char deviceName[32] = {};
 
 uint64_t buttonPinMask(int pin) {
@@ -80,6 +86,71 @@ uint64_t buttonPinMask(int pin) {
     return 0;
   }
   return 1ULL << static_cast<unsigned int>(pin);
+}
+
+bool requestVoiceOutcome(bool success) {
+  if (!voiceVibrationTaskCreated || vibrationTaskFailed ||
+      !voiceFeedback.requestOutcome(success)) {
+    smartstick::logging::warning("Vibracijsku potvrdu nije moguće pokrenuti.");
+    return false;
+  }
+  return true;
+}
+
+void voiceVibrationTask(void*) {
+  while (!vibrationTaskFailed) {
+    const uint32_t nowMs = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+    const smartstick::navigation::DeviationSide side = vibrationDeviation.load();
+    const bool navigationAlert = side != smartstick::navigation::DeviationSide::OnRoute;
+    const smartstick::motors::FeedbackUpdate result =
+        voiceFeedback.update(side, navigationAlert, nowMs);
+    if (result == smartstick::motors::FeedbackUpdate::Skipped) {
+      smartstick::logging::warning(
+          "Vibracijska potvrda je preskočena zbog navigacije ili druge potvrde.");
+    } else if (result == smartstick::motors::FeedbackUpdate::OutputFailed) {
+      vibrationManager.cancelVoiceFeedback();
+      if (!vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
+                                   false, nowMs)) {
+        smartstick::logging::error("Vibro izlaze nije moguće zaustaviti.");
+      }
+      vibrationTaskFailed = true;
+      smartstick::logging::error("Upravljanje vibro motorima nije uspjelo.");
+      break;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  vibrationManager.cancelVoiceFeedback();
+  if (!vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
+                               false, static_cast<uint32_t>(esp_timer_get_time() / 1000))) {
+    smartstick::logging::error("Vibro izlaze nije moguće zaustaviti.");
+  }
+  vTaskDelete(nullptr);
+}
+
+bool waitForListeningFeedback() {
+  if (!voiceVibrationTaskCreated || vibrationTaskFailed ||
+      !voiceFeedback.requestListening()) {
+    smartstick::logging::warning("Početnu vibraciju nije moguće pokrenuti.");
+    return false;
+  }
+  const uint32_t startedAt = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+  while (true) {
+    const smartstick::motors::ListeningFeedback status = voiceFeedback.listeningStatus();
+    if (status == smartstick::motors::ListeningFeedback::Done ||
+        status == smartstick::motors::ListeningFeedback::Skipped) {
+      return true;
+    }
+    if (status == smartstick::motors::ListeningFeedback::Failed || vibrationTaskFailed) {
+      return false;
+    }
+    if (static_cast<uint32_t>(esp_timer_get_time() / 1000) - startedAt >= 2000U) {
+      voiceFeedback.cancelListening();
+      vibrationTaskFailed = true;
+      smartstick::logging::error("Isteklo je vrijeme čekanja početne vibracije.");
+      return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
 }
 
 void microphoneSimulationTask(void*) {
@@ -99,6 +170,10 @@ void microphoneRecordingTask(void*) {
       std::malloc(smartstick::audio::kVoiceWavCapacity));
   if (audio == nullptr) {
     smartstick::logging::error("Nema dovoljno memorije za snimanje glasovne naredbe.");
+    requestVoiceOutcome(false);
+  } else if (!waitForListeningFeedback()) {
+    smartstick::logging::error("Snimanje nije pokrenuto jer vibracijska potvrda nije dostupna.");
+    std::free(audio);
   } else {
     const smartstick::audio::VoiceCommandResult result = smartstick::audio::runVoiceCommand(
         i2sMicrophone, backendClient, audio, smartstick::audio::kVoiceWavCapacity);
@@ -112,6 +187,7 @@ void microphoneRecordingTask(void*) {
       smartstick::logging::error("Snimanje glasovne naredbe nije uspjelo.");
     }
     std::free(audio);
+    requestVoiceOutcome(result == smartstick::audio::VoiceCommandResult::Complete);
   }
   voiceTaskRunning = false;
   vTaskDelete(nullptr);
@@ -172,6 +248,19 @@ void setup() {
     smartstick::logging::info(smartstick::config::kVibrationSimulationEnabled
         ? "Vibro motori rade u simulacijskom načinu."
         : "Vibro motori rade putem PWM izlaza.");
+  }
+  if (voiceButtonReady && vibrationReady) {
+    const BaseType_t taskCreated = xTaskCreatePinnedToCore(
+        voiceVibrationTask, "smartstick_vibration", 4096, nullptr, 2, nullptr, 0);
+    if (taskCreated == pdPASS) {
+      voiceVibrationTaskCreated = true;
+    } else {
+      voiceButtonReady = false;
+      smartstick::logging::error("Zadatak vibracijskih potvrda nije moguće pokrenuti.");
+    }
+  } else if (voiceButtonReady) {
+    voiceButtonReady = false;
+    smartstick::logging::error("Glasovna tipka je isključena jer vibro izlaz nije spreman.");
   }
   smartstick::logging::info("Faza 6: pokretanje navigacije i mrežne komunikacije.");
   identityReady = deviceIdentity.begin();
@@ -348,14 +437,23 @@ void loop() {
     }
   }
 
+  if (vibrationReady && vibrationTaskFailed) {
+    vibrationReady = false;
+    voiceButtonReady = false;
+    smartstick::logging::error("Glasovni ulaz je isključen zbog greške vibro izlaza.");
+  }
   if (vibrationReady) {
     const bool activeDeviation = backendConnected && gpsSimulationStarted &&
         routeManager.hasActiveRoute() && deviationWasReported;
     const smartstick::navigation::DeviationSide vibrationSide = activeDeviation
         ? lastDeviationSide
         : smartstick::navigation::DeviationSide::OnRoute;
-    if (!vibrationManager.update(vibrationSide, activeDeviation,
-                                 static_cast<uint32_t>(now))) {
+    if (voiceVibrationTaskCreated) {
+      vibrationDeviation = activeDeviation
+          ? vibrationSide
+          : smartstick::navigation::DeviationSide::OnRoute;
+    } else if (!vibrationManager.update(vibrationSide, activeDeviation,
+                                        static_cast<uint32_t>(now))) {
       if (!vibrationErrorReported) {
         smartstick::logging::error(
             "Neuspjelo upravljanje vibro motorima; pokušavam zaustaviti izlaze.");
@@ -391,6 +489,7 @@ void loop() {
       smartstick::logging::warning("Glasovna naredba je već u obradi.");
     } else if (!backendConnected) {
       smartstick::logging::warning("Glasovna naredba nije dostupna bez veze s backendom.");
+      requestVoiceOutcome(false);
     } else {
       voiceTaskRunning = true;
       const BaseType_t taskCreated = xTaskCreatePinnedToCore(
@@ -404,6 +503,7 @@ void loop() {
       if (taskCreated != pdPASS) {
         voiceTaskRunning = false;
         smartstick::logging::error("Nije moguće pokrenuti snimanje glasovne naredbe.");
+        requestVoiceOutcome(false);
       }
     }
   }
