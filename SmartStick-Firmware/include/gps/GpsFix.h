@@ -16,6 +16,8 @@ struct GpsFix {
   double speedMetersPerSecond;
   double headingDegrees;
   GpsFixSource source;
+  char simulationRouteId[25];
+  bool simulationRouteComplete;
 };
 
 }

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 
 #include "driver/gpio.h"
 #include "esp_event.h"
@@ -293,6 +294,7 @@ void loop() {
   static unsigned long lastRouteFetchAt = 0;
   static bool backendCheckAttempted = false;
   static bool routeFetchAttempted = false;
+  static bool pageAdvanceAttempted = false;
   static bool wasNetworkConnected = false;
   static bool simulatedSensorsAttempted = false;
   static unsigned long lastSimulatedSensorsAt = 0;
@@ -326,12 +328,17 @@ void loop() {
     backendConnected = backendClient.checkConnection();
   }
 
+  const bool needsNextRoutePage = gpsSimulationStarted && gpsManager.isFinished() &&
+      routeManager.hasNextPage() && !latestLocation.hasPending();
+  if (!needsNextRoutePage) pageAdvanceAttempted = false;
   if (!voiceTaskRunning && backendConnected &&
       (!routeFetchAttempted ||
+       (needsNextRoutePage && !pageAdvanceAttempted) ||
        now - lastRouteFetchAt >= smartstick::config::kNavigationRouteCheckIntervalMs)) {
     routeFetchAttempted = true;
     lastRouteFetchAt = now;
-    backendClient.fetchActiveRoute(routeManager);
+    if (needsNextRoutePage) pageAdvanceAttempted = true;
+    backendClient.fetchActiveRoute(routeManager, needsNextRoutePage);
   }
 
   if (backendConnected && !gpsSimulationStartAttempted) {
@@ -353,6 +360,12 @@ void loop() {
     }
     smartstick::gps::GpsFix fix = {};
     if (gpsManager.poll(fix)) {
+      if (routeManager.hasActiveRoute()) {
+        std::memcpy(fix.simulationRouteId, routeManager.sessionId(),
+                    sizeof(fix.simulationRouteId));
+        fix.simulationRouteComplete = gpsManager.isFinished() &&
+            !routeManager.hasNextPage();
+      }
       latestLocation.update(fix);
       smartstick::gps::GpsFix filteredFix = {};
       if (gpsFilter.update(fix, filteredFix) && routeManager.hasActiveRoute()) {
@@ -402,7 +415,9 @@ void loop() {
         "SIMULACIJA GPS: %.7f, %.7f; brzina %.1f m/s.",
         sentFix.latitude, sentFix.longitude, sentFix.speedMetersPerSecond);
     smartstick::logging::info(locationLine);
-    if (gpsManager.isFinished() && !gpsSimulationCompletionLogged) {
+    if (sentFix.simulationRouteComplete && routeManager.hasActiveRoute() &&
+        std::strcmp(sentFix.simulationRouteId, routeManager.sessionId()) == 0 &&
+        !gpsSimulationCompletionLogged) {
       gpsSimulationCompletionLogged = true;
       smartstick::logging::info("GPS simulacija je stigla do završne koordinate.");
     }

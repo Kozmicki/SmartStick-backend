@@ -14,6 +14,12 @@ test('telemetry distinguishes simulated GPS fixes from physical device fixes', (
     source: 'simulation',
     simulationKind: 'firmware_gps'
   });
+  const progress = { simulationRouteId: '0123456789abcdef01234567', simulationRouteComplete: false };
+  assert.equal(validLocation({ ...simulatedFix, ...progress }), true);
+  assert.equal(validLocation({ ...baseFix, ...progress }), false);
+  assert.equal(validLocation({ ...simulatedFix, simulationRouteId: progress.simulationRouteId }), false);
+  assert.equal(validLocation({ ...simulatedFix, ...progress, simulationRouteComplete: 'true' }), false);
+  assert.equal(validLocation({ ...simulatedFix, ...progress, simulationRouteId: 'pogrešno' }), false);
 
   assert.equal(validLocation({ ...baseFix, source: 'unknown' }), false);
   assert.equal(validLocation({ ...baseFix, source: null }), false);

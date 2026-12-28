@@ -1,5 +1,3 @@
-const { distanceToSegmentMeters } = require('./navigation-geometry');
-
 class NavigationProviderError extends Error {
   constructor(message, status = 503) {
     super(message);
@@ -68,45 +66,6 @@ function validRoute(route) {
     Number.isFinite(route.distanceMeters) && route.distanceMeters >= 0 && route.distanceMeters <= 100000000 &&
     Number.isFinite(route.durationSeconds) && route.durationSeconds >= 0 && route.durationSeconds <= 31536000 &&
     route.calculatedAt instanceof Date && Number.isFinite(route.calculatedAt.getTime());
-}
-
-function simplifyRouteForDevice(route, maxPoints = 512) {
-  if (route.points.length <= maxPoints) return route;
-
-  function simplify(toleranceMeters) {
-    const retained = new Uint8Array(route.points.length);
-    const segments = [[0, route.points.length - 1]];
-    let comparisons = 0;
-    retained[0] = 1;
-    retained[route.points.length - 1] = 1;
-
-    while (segments.length) {
-      const [start, end] = segments.pop();
-      let furthestIndex = -1;
-      let furthestDistance = toleranceMeters;
-      for (let index = start + 1; index < end; index += 1) {
-        comparisons += 1;
-        if (comparisons > 2000000) return null;
-        const distance = distanceToSegmentMeters(route.points[index], route.points[start], route.points[end]);
-        if (distance > furthestDistance) {
-          furthestDistance = distance;
-          furthestIndex = index;
-        }
-      }
-      if (furthestIndex !== -1) {
-        retained[furthestIndex] = 1;
-        segments.push([start, furthestIndex], [furthestIndex, end]);
-      }
-    }
-
-    return route.points.filter((point, index) => retained[index]);
-  }
-
-  for (const toleranceMeters of [5, 10, 20]) {
-    const points = simplify(toleranceMeters);
-    if (points && points.length <= maxPoints) return { ...route, points };
-  }
-  return null;
 }
 
 async function searchPlaces(query) {
@@ -201,7 +160,6 @@ module.exports = {
   localServiceUrl,
   validPoint,
   validRoute,
-  simplifyRouteForDevice,
   searchPlaces,
   calculateRoute
 };

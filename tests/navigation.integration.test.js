@@ -14,7 +14,7 @@ const Consent = require('../src/models/consent');
 const Location = require('../src/models/location');
 const Notification = require('../src/models/notification');
 const { NavigationSession, RETENTION_MS } = require('../src/models/navigation-session');
-const { validRoute, simplifyRouteForDevice } = require('../src/services/navigation-providers');
+const { validRoute } = require('../src/services/navigation-providers');
 
 function makeVoiceWav() {
   const dataLength = 3200;
@@ -61,37 +61,6 @@ test('validira geometriju i metapodatke navigacijske rute', () => {
   assert.equal(validRoute({ ...route, points: [{ latitude: 91, longitude: 17 }, route.points[1]] }), false);
   assert.equal(validRoute({ ...route, durationSeconds: Infinity }), false);
   assert.equal(validRoute({ ...route, calculatedAt: '2026-01-01T00:00:00.000Z' }), false);
-});
-
-test('sažima geometriju za ograničenu RAM pohranu uređaja', () => {
-  const route = {
-    points: Array.from({ length: 1024 }, (_, index) => ({
-      latitude: 43 + index * 0.000001,
-      longitude: 17.43
-    })),
-    distanceMeters: 1200,
-    durationSeconds: 600,
-    calculatedAt: new Date()
-  };
-  const compactRoute = simplifyRouteForDevice(route);
-  assert.ok(compactRoute.points.length <= 512);
-  assert.deepEqual(compactRoute.points[0], route.points[0]);
-  assert.deepEqual(compactRoute.points.at(-1), route.points.at(-1));
-  assert.equal(route.points.length, 1024);
-
-  let seed = 123456789;
-  const nextCoordinate = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  const detailedRoute = {
-    ...route,
-    points: Array.from({ length: 1200 }, () => ({
-      latitude: 43 + nextCoordinate() * 0.02,
-      longitude: 17.43 + nextCoordinate() * 0.02
-    }))
-  };
-  assert.equal(simplifyRouteForDevice(detailedRoute), null);
 });
 
 test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
@@ -272,24 +241,67 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
       route: {
         points: Array.from({ length: 1024 }, (_, index) => ({
           latitude: 43.055 + index * 0.000001,
-          longitude: 17.43 + index * 0.000001
+          longitude: 17.43 + (index % 2) * 0.000001
         })),
         distanceMeters: 1200,
         durationSeconds: 600,
         calculatedAt: new Date()
       }
     });
-    const boundedDeviceRoute = await (await request('/api/device/navigation/active', 'GET', deviceToken)).json();
-    assert.equal(boundedDeviceRoute.session.id, String(denseRouteSession._id));
-    assert.ok(boundedDeviceRoute.session.route.points.length <= 512);
-    assert.equal(boundedDeviceRoute.session.route.points[0].latitude,
-      denseRouteSession.route.points[0].latitude);
-    assert.deepEqual(boundedDeviceRoute.session.route.points.at(-1), {
-      latitude: denseRouteSession.route.points.at(-1).latitude,
-      longitude: denseRouteSession.route.points.at(-1).longitude
-    });
-    assert.deepEqual(boundedDeviceRoute.session.destination.point, plannedSession.destination.point);
-    assert.notDeepEqual(boundedDeviceRoute.session.route.points.at(-1), plannedSession.destination.point);
+    const legacyRoute = await request('/api/device/navigation/active', 'GET', deviceToken);
+    assert.equal(legacyRoute.status, 422);
+    assert.equal((await legacyRoute.json()).code, 'ROUTE_PAGING_REQUIRED');
+    const routeId = String(denseRouteSession._id);
+    const expectedPoints = denseRouteSession.route.points.map(({ latitude, longitude }) => ({ latitude, longitude }));
+    const pages = [];
+    for (const offset of [0, 511, 1022]) {
+      const response = await request(
+        `/api/device/navigation/active?offset=${offset}&sessionId=${routeId}`, 'GET', deviceToken
+      );
+      assert.equal(response.status, 200);
+      const { session: page } = await response.json();
+      assert.equal(page.id, routeId);
+      assert.deepEqual(page.page, {
+        offset, totalPoints: 1024, nextOffset: offset === 1022 ? null : offset + 511
+      });
+      assert.deepEqual(page.route.points, expectedPoints.slice(offset, offset + 512));
+      pages.push(page.route.points);
+    }
+    assert.deepEqual([...pages[0], ...pages[1].slice(1), ...pages[2].slice(1)], expectedPoints);
+    for (const query of ['offset=-1', 'offset=1', `offset=1023&sessionId=${routeId}`, 'offset=0&sessionId=no']) {
+      assert.equal((await request(`/api/device/navigation/active?${query}`, 'GET', deviceToken)).status, 400);
+    }
+    const changedRoute = await request(
+      `/api/device/navigation/active?offset=0&sessionId=${session._id}`, 'GET', deviceToken
+    );
+    assert.equal(changedRoute.status, 409);
+    assert.equal((await changedRoute.json()).code, 'ROUTE_CHANGED');
+    const departureEventId = `navigation-departure:${routeId}`;
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { ...expectedPoints[0], source: 'simulation',
+        simulationRouteId: String(session._id), simulationRouteComplete: false }
+    })).status, 200);
+    assert.equal(await Notification.countDocuments({ sourceEventId: departureEventId }), 0);
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { ...expectedPoints[0], source: 'simulation',
+        simulationRouteId: routeId, simulationRouteComplete: false }
+    })).status, 200);
+    assert.equal(await Notification.countDocuments({ sourceEventId: departureEventId }), 1);
+    const simulatedEnd = { ...expectedPoints.at(-1), source: 'simulation' };
+    for (const progress of [
+      {},
+      { simulationRouteId: routeId, simulationRouteComplete: false },
+      { simulationRouteId: String(session._id), simulationRouteComplete: true }
+    ]) {
+      assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+        location: { ...simulatedEnd, ...progress }
+      })).status, 200);
+      assert.equal((await NavigationSession.findById(denseRouteSession._id)).status, 'planned');
+    }
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { ...simulatedEnd, simulationRouteId: routeId, simulationRouteComplete: true }
+    })).status, 200);
+    assert.equal((await NavigationSession.findById(denseRouteSession._id)).status, 'finished');
     await NavigationSession.deleteOne({ _id: denseRouteSession._id });
 
     const otherSessionResponse = await request('/api/navigation/sessions', 'POST', otherToken, { personId, destination });

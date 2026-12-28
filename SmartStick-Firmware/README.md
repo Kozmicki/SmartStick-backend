@@ -41,7 +41,7 @@ GPIO vrijednosti u `include/pins.h` su `-1`, što znači da pinovi nisu odabrani
 
 ## Faza 4 – GPS simulacija i telemetrija
 
-`GPSManager` upravlja izvorom lokacije. Nakon uspješne provjere backenda `GPSSimulator` čeka aktivnu pješačku rutu i slijedi njezine točke, uključujući skretanja, ciljnom brzinom 15 m/s. Bez aktivne rute ostaje na autobusnom kolodvoru u Pločama ili posljednjoj simuliranoj lokaciji; nakon završetka ostaje na zadnjoj točki rute, koja ne mora biti adresa. Dok miruje, lokaciju ponavlja svakih 30 sekundi. Simulirana točnost je 5 metara; uređaj ne koristi fizički GPS prijamnik. Kvaliteta trase ovisi o dostupnoj karti i navigacijskom servisu; pojednostavljenje geometrije za uređaj može skratiti zavoje.
+`GPSManager` upravlja izvorom lokacije. Nakon uspješne provjere backenda `GPSSimulator` čeka aktivnu pješačku rutu i slijedi njezine točke, uključujući skretanja, ciljnom brzinom 15 m/s. Bez aktivne rute ostaje na autobusnom kolodvoru u Pločama ili posljednjoj simuliranoj lokaciji; nakon završetka ostaje na zadnjoj točki rute, koja ne mora biti adresa. Dok miruje, lokaciju ponavlja svakih 30 sekundi. Simulirana točnost je 5 metara; uređaj ne koristi fizički GPS prijamnik. Kvaliteta trase ovisi o dostupnoj karti i navigacijskom servisu i nije fizički potvrđena.
 
 Svaka točka šalje se na `POST /api/device/telemetry` s `location.source: "simulation"`. Backend sprema takve zapise s `simulationKind: "firmware_gps"` i objavljuje ih kao simulirane lokacije. Na početku i na kraju aktivne rute šalje obavijesti označene kao simulacija, a sesiju završava na zadnjoj točki izračunate rute. Kraj rute može se razlikovati od odabrane adrese; ravni spoj do adrese ne dodaje se i dolazak do samog ulaza nije potvrđen.
 
@@ -63,7 +63,11 @@ Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u M
 
 ## Faza 6 – navigacija i odstupanje
 
-`BackendClient` svakih 30 sekundi dohvaća aktivnu sesiju, a `RouteManager` prihvaća samo valjanu sesiju i najviše 512 točaka te rutu drži privremeno u RAM-u. Backend sažima geometriju rute za uređaj uz najveće odstupanje 20 metara; ako rutu nije moguće sigurno svesti na ograničenje, zahtjev se odbija umjesto da se tiho odrežu točke. `DeviationDetector` računa najkraću udaljenost do segmenata rute i stranu odstupanja gledano u smjeru kretanja. Mrtva zona iznosi najmanje 5 metara, odnosno više ako je GPS prijavio veću neizvjesnost. `GpsFilter` koristi eksponencijalno zaglađivanje s faktorom 0,35 i odbacuje nevaljane točke te točke s točnošću lošijom od 100 metara.
+`BackendClient` svakih 30 sekundi provjerava aktivnu sesiju, a `RouteManager` u RAM-u drži najviše 512 točaka trenutačnog dijela. Backend prenosi izvornu geometriju bez pojednostavljenja u dijelovima s jednom zajedničkom točkom, za rute do 25 000 točaka. Simulator na kraju dijela čeka slanje lokacije i dohvat sljedećeg; neuspjeli dohvat ponavlja se, a promjena sesije pokreće dohvat od početka. Telemetrija označava sesiju i završni dio kako međudijelovi ne bi završili rutu.
+
+Stariji firmware bez podrške za dijelove dobiva HTTP 422 za rute s više od 512 točaka i može zadržati staru rutu nakon pogreške; ažurirati firmware i provjeriti aktivnu rutu. Prelazak između dijelova namijenjen je simuliranom GPS-u i nije ispitan na fizičkom ESP32-u niti implementiran za stvarni GPS.
+
+`DeviationDetector` računa najkraću udaljenost do segmenata trenutačnog dijela i stranu odstupanja gledano u smjeru kretanja. Mrtva zona iznosi najmanje 5 metara, odnosno više ako je GPS prijavio veću neizvjesnost. `GpsFilter` koristi eksponencijalno zaglađivanje s faktorom 0,35 i odbacuje nevaljane točke te točke s točnošću lošijom od 100 metara.
 
 Backend testovi rute i aktivne sesije pokreću se iz korijena repozitorija naredbom `TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integration.test.js`; geometrija rute ima i testove koji ne trebaju bazu.
 

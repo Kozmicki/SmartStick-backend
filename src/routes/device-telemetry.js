@@ -3,7 +3,7 @@ const Location = require('../models/location');
 const Notification = require('../models/notification');
 const SensorReading = require('../models/sensor-reading');
 const { NavigationSession } = require('../models/navigation-session');
-const { validPoint, validRoute, simplifyRouteForDevice } = require('../services/navigation-providers');
+const { validPoint, validRoute } = require('../services/navigation-providers');
 const { checkNavigationArrivals, checkNavigationDepartures } = require('../services/navigation-arrivals');
 const { permittedAlertRecipients } = require('../services/notification-recipients');
 const { recordDeviceHeartbeat } = require('../services/device-heartbeat');
@@ -12,12 +12,19 @@ const { requireDeviceAuth } = require('../middleware/device-auth');
 const { validText } = require('../utils/inputs');
 
 const allowedFields = new Set(['location', 'batteryLevel', 'batterySource', 'firmwareVersion', 'sensors', 'alerts']);
+const DEVICE_ROUTE_PAGE_POINTS = 512;
 
 function validLocation(location) {
   if (!location || typeof location !== 'object' || Array.isArray(location) ||
-      Object.keys(location).some((key) => !['latitude', 'longitude', 'accuracy', 'speed', 'heading', 'timestamp', 'source'].includes(key)) ||
+      Object.keys(location).some((key) => !['latitude', 'longitude', 'accuracy', 'speed', 'heading', 'timestamp', 'source', 'simulationRouteId', 'simulationRouteComplete'].includes(key)) ||
       (location.source !== undefined && !['device', 'simulation'].includes(location.source)) ||
       !validPoint(location)) return false;
+  const hasRouteId = location.simulationRouteId !== undefined;
+  const hasRouteComplete = location.simulationRouteComplete !== undefined;
+  if (hasRouteId !== hasRouteComplete || (hasRouteId &&
+      (location.source !== 'simulation' || typeof location.simulationRouteId !== 'string' ||
+       !/^[0-9a-f]{24}$/i.test(location.simulationRouteId) ||
+       typeof location.simulationRouteComplete !== 'boolean'))) return false;
   for (const key of ['accuracy', 'speed']) {
     if (location[key] !== undefined && (typeof location[key] !== 'number' || !Number.isFinite(location[key]) || location[key] < 0 || location[key] > 100000)) return false;
   }
@@ -93,6 +100,15 @@ function createDeviceTelemetryRouter(realtime) {
   });
 
   router.get('/navigation/active', async (req, res) => {
+    const { offset, sessionId } = req.query;
+    const paged = offset !== undefined;
+    if (Object.keys(req.query).some((key) => !['offset', 'sessionId'].includes(key)) ||
+        (!paged && sessionId !== undefined) ||
+        (paged && (typeof offset !== 'string' || !/^(?:0|[1-9]\d{0,4})$/.test(offset))) ||
+        (sessionId !== undefined && (typeof sessionId !== 'string' || !/^[0-9a-f]{24}$/i.test(sessionId))) ||
+        (paged && Number(offset) > 0 && sessionId === undefined)) {
+      return res.status(400).json({ code: 'INVALID_ROUTE_PAGE', poruka: 'Zahtjev za dio rute nije valjan.' });
+    }
     const device = await refreshDeviceHeartbeat(req.device, realtime);
     if (!device) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
 
@@ -105,13 +121,28 @@ function createDeviceTelemetryRouter(realtime) {
 
     res.set('Cache-Control', 'no-store');
     if (!session) return res.json({ session: null });
+    if (sessionId !== undefined && sessionId.toLowerCase() !== String(session._id)) {
+      return res.status(409).json({ code: 'ROUTE_CHANGED', poruka: 'Aktivna ruta je promijenjena; zatražite je od početka.' });
+    }
     if (!validPoint(session.origin?.point) || !validPoint(session.destination?.point) ||
         typeof session.destination?.label !== 'string' || !session.destination.label.trim() ||
         !validRoute(session.route)) {
       return res.status(502).json({ poruka: 'Pohranjena aktivna navigacijska ruta nije valjana.' });
     }
-    const route = simplifyRouteForDevice(session.route);
-    if (!route) return res.status(422).json({ poruka: 'Ruta je previše složena za siguran prijenos na uređaj.' });
+    const totalPoints = session.route.points.length;
+    if (!paged && totalPoints > DEVICE_ROUTE_PAGE_POINTS) {
+      return res.status(422).json({
+        code: 'ROUTE_PAGING_REQUIRED',
+        poruka: 'Ruta je preduga za ovaj firmware; potreban je prijenos u dijelovima.'
+      });
+    }
+    const start = paged ? Number(offset) : 0;
+    if (start >= totalPoints - 1) {
+      return res.status(400).json({ code: 'INVALID_ROUTE_PAGE', poruka: 'Početak dijela rute nije valjan.' });
+    }
+    const points = session.route.points.slice(start, start + DEVICE_ROUTE_PAGE_POINTS);
+    const route = { ...session.route, points };
+    const nextOffset = start + points.length < totalPoints ? start + points.length - 1 : null;
 
     return res.json({
       session: {
@@ -120,6 +151,7 @@ function createDeviceTelemetryRouter(realtime) {
         origin: session.origin,
         destination: session.destination,
         route,
+        ...(paged ? { page: { offset: start, totalPoints, nextOffset } } : {}),
         createdAt: session.createdAt
       }
     });
@@ -176,8 +208,13 @@ function createDeviceTelemetryRouter(realtime) {
           'route.points.0': { $exists: true }
         }).sort({ createdAt: -1, _id: -1 }).select('_id').lean();
         if (activeSession) {
-          await checkNavigationDepartures(location, realtime, activeSession._id);
-          await checkNavigationArrivals(location, realtime, activeSession._id);
+          const progressLocation = {
+            ...location.toObject(),
+            simulationRouteId: body.location.simulationRouteId,
+            simulationRouteComplete: body.location.simulationRouteComplete
+          };
+          await checkNavigationDepartures(progressLocation, realtime, activeSession._id);
+          await checkNavigationArrivals(progressLocation, realtime, activeSession._id);
         }
       } else {
         await checkNavigationDepartures(location, realtime);

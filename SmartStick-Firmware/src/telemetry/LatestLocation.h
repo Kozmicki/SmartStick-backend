@@ -17,6 +17,8 @@ class LatestLocation {
     pending_ = true;
   }
 
+  bool hasPending() const { return pending_; }
+
   template <typename Sender>
   SendResult send(bool ready, Sender& sender, gps::GpsFix& sentFix) {
     if (!ready || !pending_) {

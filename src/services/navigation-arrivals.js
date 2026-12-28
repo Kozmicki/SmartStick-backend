@@ -66,6 +66,8 @@ async function checkNavigationDepartures(location, realtime, sessionId) {
   let context;
   let departureCount = 0;
   for (const session of sessions) {
+    if (location.simulationKind === 'firmware_gps' && location.simulationRouteId !== undefined &&
+        String(session._id) !== location.simulationRouteId.toLowerCase()) continue;
     if (location.simulationKind !== 'firmware_gps' &&
         distanceMeters(session.origin.point, location) < DEPARTURE_DISTANCE_METERS) continue;
 
@@ -143,6 +145,12 @@ async function checkNavigationArrivals(location, realtime, sessionId) {
   let completedCount = 0;
   for (const session of sessions) {
     if (location.simulationKind === 'firmware_gps') {
+      if (location.simulationRouteId !== undefined) {
+        if (String(session._id) !== location.simulationRouteId.toLowerCase() ||
+            location.simulationRouteComplete !== true) continue;
+      } else if (session.route.points.length > 512) {
+        continue;
+      }
       const routeEnd = session.route.points.at(-1);
       if (!validPoint(routeEnd)) throw new Error('Završna točka simulirane rute nije valjana.');
       if (Math.abs(location.latitude - routeEnd.latitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE ||

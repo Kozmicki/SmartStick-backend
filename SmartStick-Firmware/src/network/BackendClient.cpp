@@ -182,7 +182,8 @@ void clearRoutePointBuffer() {
   }
 }
 
-bool validDeviceRoute(const cJSON* session, size_t& pointCount) {
+bool validDeviceRoute(const cJSON* session, size_t& pointCount,
+                      size_t& pageOffset, size_t& totalPoints) {
   if (!cJSON_IsObject(session)) {
     return false;
   }
@@ -225,6 +226,28 @@ bool validDeviceRoute(const cJSON* session, size_t& pointCount) {
       return false;
     }
     ++index;
+  }
+
+  const cJSON* page = getItem(session, "page");
+  double offset = 0.0;
+  double total = 0.0;
+  if (!readJsonNumber(getItem(page, "offset"), offset) ||
+      !readJsonNumber(getItem(page, "totalPoints"), total) ||
+      offset < 0 || total < 2 || total > 25000 ||
+      std::floor(offset) != offset || std::floor(total) != total ||
+      offset >= total - 1) return false;
+  pageOffset = static_cast<size_t>(offset);
+  totalPoints = static_cast<size_t>(total);
+  if (pointCount != (totalPoints - pageOffset < smartstick::navigation::RouteManager::kMaxRoutePoints
+          ? totalPoints - pageOffset
+          : static_cast<size_t>(smartstick::navigation::RouteManager::kMaxRoutePoints))) return false;
+  const cJSON* nextOffset = getItem(page, "nextOffset");
+  if (pageOffset + pointCount < totalPoints) {
+    double next = 0.0;
+    if (!readJsonNumber(nextOffset, next) ||
+        next != static_cast<double>(pageOffset + pointCount - 1)) return false;
+  } else if (!cJSON_IsNull(nextOffset)) {
+    return false;
   }
 
   smartstick::navigation::RoutePoint ignoredPoint = {};
@@ -294,11 +317,28 @@ bool BackendClient::checkConnection() {
   return false;
 }
 
-bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager) {
+bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager, bool nextPage) {
   if (!configured_ || !networkManager_.isConnected()) {
     return false;
   }
 
+  if (nextPage && !routeManager.hasNextPage()) {
+    logging::error("Sljedeći dio rute ne postoji.");
+    return false;
+  }
+  const size_t requestedOffset = routeManager.hasActiveRoute()
+      ? routeManager.pageOffset() + (nextPage ? routeManager.pointCount() - 1 : 0)
+      : 0;
+  char path[128];
+  const int pathLength = routeManager.hasActiveRoute()
+      ? std::snprintf(path, sizeof(path), "%s?offset=%u&sessionId=%s",
+                      kDeviceActiveRoutePath, static_cast<unsigned int>(requestedOffset),
+                      routeManager.sessionId())
+      : std::snprintf(path, sizeof(path), "%s?offset=0", kDeviceActiveRoutePath);
+  if (pathLength < 0 || static_cast<size_t>(pathLength) >= sizeof(path)) {
+    logging::error("Zahtjev za dio navigacijske rute je predugačak.");
+    return false;
+  }
   const size_t responseCapacity = kMaximumNavigationResponseBytes + 1;
   std::unique_ptr<char, decltype(&std::free)> response(
       static_cast<char*>(std::malloc(responseCapacity)), &std::free);
@@ -309,11 +349,17 @@ bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager) {
   size_t responseLength = 0;
   int responseCode = 0;
   if (!performDeviceRequest(
-          kDeviceActiveRoutePath, HTTP_METHOD_GET, nullptr, nullptr, 0,
+          path, HTTP_METHOD_GET, nullptr, nullptr, 0,
           config::kBackendTimeoutMs, response.get(), responseCapacity,
           responseLength, responseCode)) {
     logging::error("Nije moguće pročitati odgovor aktivne navigacijske rute.");
     return false;
+  }
+  if (responseCode == 409 && routeManager.hasActiveRoute()) {
+    routeManager.clear();
+    logging::warning("Aktivna ruta je promijenjena; ponovno je dohvaćam od početka.");
+    response.reset();
+    return fetchActiveRoute(routeManager);
   }
   if (responseCode != 200) {
     char errorMessage[96];
@@ -350,19 +396,25 @@ bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager) {
   }
 
   size_t pointCount = 0;
+  size_t pageOffset = 0;
+  size_t totalPoints = 0;
   const char* sessionId = getString(session, "id");
-  if (!validDeviceRoute(session, pointCount)) {
+  if (!validDeviceRoute(session, pointCount, pageOffset, totalPoints) ||
+      pageOffset != requestedOffset ||
+      (routeManager.hasActiveRoute() && std::strcmp(sessionId, routeManager.sessionId()) != 0)) {
     cJSON_Delete(document);
     clearRoutePointBuffer();
+    routeManager.clear();
     logging::error("Aktivna ruta ili njezina navigacijska sesija nisu valjane.");
     return false;
   }
 
-  const bool routeSaved = routeManager.setActiveRoute(
-      sessionId, routePointBuffer, pointCount);
+  const bool routeSaved = routeManager.setRoutePage(
+      sessionId, routePointBuffer, pointCount, pageOffset, totalPoints);
   cJSON_Delete(document);
   clearRoutePointBuffer();
   if (!routeSaved) {
+    routeManager.clear();
     logging::error("Aktivna ruta ili njezina navigacijska sesija nisu valjane.");
     return false;
   }
@@ -395,13 +447,31 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
   const char* source = fix.source == gps::GpsFixSource::Simulation
       ? "simulation"
       : "device";
-  char payload[192];
+  char routeMetadata[96] = {};
+  if (fix.source == gps::GpsFixSource::Simulation && fix.simulationRouteId[0] != '\0') {
+    if (strnlen(fix.simulationRouteId, sizeof(fix.simulationRouteId)) != 24) {
+      logging::error("Identifikator simulirane rute nije valjan.");
+      return false;
+    }
+    for (size_t index = 0; index < 24; ++index) {
+      const char digit = fix.simulationRouteId[index];
+      if (!((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f') ||
+            (digit >= 'A' && digit <= 'F'))) {
+        logging::error("Identifikator simulirane rute nije valjan.");
+        return false;
+      }
+    }
+    std::snprintf(routeMetadata, sizeof(routeMetadata),
+                  ",\"simulationRouteId\":\"%s\",\"simulationRouteComplete\":%s",
+                  fix.simulationRouteId, fix.simulationRouteComplete ? "true" : "false");
+  }
+  char payload[320];
   const int payloadLength = std::snprintf(
       payload, sizeof(payload),
       "{\"location\":{\"latitude\":%.7f,\"longitude\":%.7f,"
-      "\"accuracy\":%.2f,\"speed\":%.2f,\"heading\":%.2f,\"source\":\"%s\"}}",
+      "\"accuracy\":%.2f,\"speed\":%.2f,\"heading\":%.2f,\"source\":\"%s\"%s}}",
       fix.latitude, fix.longitude, fix.accuracyMeters,
-      fix.speedMetersPerSecond, fix.headingDegrees, source);
+      fix.speedMetersPerSecond, fix.headingDegrees, source, routeMetadata);
   if (payloadLength < 0 ||
       static_cast<size_t>(payloadLength) >= sizeof(payload)) {
     logging::error("GPS telemetrijski zapis je predugačak.");
