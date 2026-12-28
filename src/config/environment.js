@@ -1,5 +1,13 @@
 class ConfigurationError extends Error {}
 
+function integerSetting(env, name, fallback, min, max) {
+  const value = env[name]?.trim() || String(fallback);
+  if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) {
+    throw new ConfigurationError(`${name} mora biti cijeli broj između ${min} i ${max}.`);
+  }
+  return Number(value);
+}
+
 function loadEnvironment(env = process.env) {
   const mongoUri = env.MONGODB_URI?.trim();
   if (!mongoUri || !/^mongodb(\+srv)?:\/\//.test(mongoUri)) {
@@ -16,11 +24,35 @@ function loadEnvironment(env = process.env) {
     throw new ConfigurationError('NODE_ENV mora biti development, test ili production.');
   }
 
+  const whisperEnabledValue = (env.WHISPER_ENABLED?.trim() || 'false').toLowerCase();
+  if (!['true', 'false'].includes(whisperEnabledValue)) {
+    throw new ConfigurationError('WHISPER_ENABLED mora biti true ili false.');
+  }
+  const whisperEnabled = whisperEnabledValue === 'true';
+  const whisperModelPath = env.WHISPER_MODEL_PATH?.trim() || '';
+  if (whisperEnabled && !whisperModelPath) {
+    throw new ConfigurationError('WHISPER_MODEL_PATH je obavezan kada je Whisper.cpp uključen.');
+  }
+  const whisperLanguage = env.WHISPER_LANGUAGE?.trim() || 'hr';
+  if (!/^(?:auto|[a-z]{2,3})$/.test(whisperLanguage)) {
+    throw new ConfigurationError('WHISPER_LANGUAGE mora biti oznaka jezika ili auto.');
+  }
+
   return {
     port: Number(portValue),
     host: env.HOST?.trim() || '0.0.0.0',
     nodeEnv,
-    mongoUri
+    mongoUri,
+    whisper: {
+      enabled: whisperEnabled,
+      executable: env.WHISPER_CPP_PATH?.trim() || 'whisper-cli',
+      modelPath: whisperModelPath,
+      ffmpegPath: env.FFMPEG_PATH?.trim() || 'ffmpeg',
+      language: whisperLanguage,
+      threads: integerSetting(env, 'WHISPER_THREADS', 2, 1, 16),
+      timeoutMs: integerSetting(env, 'WHISPER_TIMEOUT_MS', 120000, 1000, 300000),
+      maxAudioBytes: integerSetting(env, 'WHISPER_MAX_AUDIO_BYTES', 25 * 1024 * 1024, 1024, 25 * 1024 * 1024)
+    }
   };
 }
 

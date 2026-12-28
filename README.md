@@ -4,7 +4,7 @@ SmartStick je planirani sustav za podršku osobama pri kretanju i njihovim skrbn
 
 ## Tehnologije i struktura
 
-Potrebni su Node.js 20.19 ili noviji i MongoDB. Poslužitelj koristi Express, Mongoose, bcrypt, dotenv, Helmet i express-rate-limit; karta koristi lokalno poslužene Leaflet, MapLibre i OpenStreetMap podatke.
+Potrebni su Node.js 20.19 ili noviji i MongoDB. Poslužitelj koristi Express, Mongoose, bcrypt, dotenv, Helmet i express-rate-limit; karta koristi lokalno poslužene Leaflet, MapLibre i OpenStreetMap podatke. Neobavezna lokalna obrada zvuka koristi instalirane FFmpeg i Whisper.cpp.
 
 - `server.js` – pokretanje i zaustavljanje poslužitelja.
 - `src/app.js` – Express aplikacija i provjera zdravlja.
@@ -40,8 +40,18 @@ Postavke su:
 | `OSM_TILES_DIR` | Lokalni direktorij PNG pločica karte; zadano `./tiles`. |
 | `NOMINATIM_URL` | Neobavezna početna adresa privatnog lokalnog Nominatima, primjerice `http://127.0.0.1:8080`. |
 | `VALHALLA_URL` | Neobavezna početna adresa privatne lokalne Valhalle, primjerice `http://127.0.0.1:8002`. |
+| `WHISPER_ENABLED` | Uključuje lokalni Whisper.cpp servis; zadano `false`. |
+| `WHISPER_CPP_PATH` | Putanja ili naredba Whisper.cpp CLI-ja; zadano `whisper-cli`. |
+| `WHISPER_MODEL_PATH` | Lokalna putanja do preuzetog Whisper modela; obavezna ako je servis uključen. |
+| `FFMPEG_PATH` | Putanja ili naredba FFmpeg-a; zadano `ffmpeg`. |
+| `WHISPER_LANGUAGE` | ISO oznaka jezika, zadano `hr`; `auto` prepušta prepoznavanje modelu. |
+| `WHISPER_THREADS` | Broj CPU dretvi, od 1 do 16; zadano `2`. |
+| `WHISPER_TIMEOUT_MS` | Vremensko ograničenje svakog lokalnog procesa, od 1 do 300 sekundi; zadano `120000`. |
+| `WHISPER_MAX_AUDIO_BYTES` | Najveća veličina ulaznog zvuka, od 1 KiB do 25 MiB; zadano `26214400`. |
 
 Poslužitelj se neće pokrenuti bez valjane obavezne konfiguracije i veze s bazom. Poruke o pogreškama ne sadrže adresu baze ili vjerodajnice.
+
+Whisper.cpp je opcionalan i zadano isključen. Za aktivaciju zasebno instalirajte FFmpeg i `whisper-cli`, postavite `WHISPER_ENABLED=true` i navedite postojeći lokalni model u `WHISPER_MODEL_PATH`; modeli se ne preuzimaju automatski i nisu dio repozitorija. Interni Express moduli dobivaju servis preko `req.app.locals.whisper` i mogu pozvati `transcribe(audioBuffer)`; ova faza ne izlaže javnu rutu za prijenos zvuka. FFmpeg lokalno pretvara ulaz u mono 16 kHz WAV, a Whisper.cpp vraća tekst. Ograničenja su 25 MiB, pet minuta i vremensko ograničenje procesa. Privremeni WAV se zapisuje u mapu privremenih datoteka operacijskog sustava i briše nakon obrade; izvorni ulaz i transkript ne spremaju se u bazu. Brisanje privremene datoteke nije sigurno brisanje s diska. Ako servis nije uključen, poziv transkripcije eksplicitno vraća `WHISPER_DISABLED`.
 
 ## Početni administrator
 

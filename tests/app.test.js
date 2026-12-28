@@ -29,6 +29,12 @@ test('provjera zdravlja razlikuje povezanu i nepovezanu bazu', async () => {
   });
 });
 
+test('izlaže neobavezni Whisper servis samo unutar Express aplikacije', () => {
+  const whisper = Object.freeze({ enabled: false });
+  const app = createApp({ whisper });
+  assert.equal(app.locals.whisper, whisper);
+});
+
 test('vraća hrvatske poruke za nepostojeće adrese i neispravan JSON', async () => {
   await withServer(1, async (url) => {
     const missing = await fetch(`${url}/nepoznato`);

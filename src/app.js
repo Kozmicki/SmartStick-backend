@@ -18,8 +18,9 @@ const navigationRoutes = require('./routes/navigation');
 const sensorRoutes = require('./routes/sensors');
 const { createDeviceTelemetryRouter } = require('./routes/device-telemetry');
 
-function createApp({ getDatabaseState = () => mongoose.connection.readyState, realtime } = {}) {
+function createApp({ getDatabaseState = () => mongoose.connection.readyState, realtime, whisper } = {}) {
   const app = express();
+  if (whisper) app.locals.whisper = whisper;
 
   app.disable('x-powered-by');
   app.use(helmet());

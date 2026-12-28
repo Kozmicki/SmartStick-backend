@@ -13,6 +13,7 @@ const Notification = require('./src/models/notification');
 const { NavigationSession } = require('./src/models/navigation-session');
 const SensorReading = require('./src/models/sensor-reading');
 const { createRealtime } = require('./src/services/realtime');
+const { createWhisperService } = require('./src/services/whisper');
 
 async function start() {
   const config = loadEnvironment();
@@ -25,7 +26,8 @@ async function start() {
   console.log(JSON.stringify({ razina: 'info', događaj: 'baza_povezana' }));
 
   const realtime = createRealtime();
-  const server = createServer(createApp({ realtime }));
+  const whisper = createWhisperService(config.whisper);
+  const server = createServer(createApp({ realtime, whisper }));
   realtime.attach(server);
   server.listen(config.port, config.host, () => {
     realtime.start();
