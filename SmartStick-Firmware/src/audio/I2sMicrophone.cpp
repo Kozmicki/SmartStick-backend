@@ -70,13 +70,11 @@ bool I2sMicrophone::begin(int clockPin, int wordSelectPin, int dataPin,
   standardConfig.gpio_cfg.ws = static_cast<gpio_num_t>(wordSelectPin);
   standardConfig.gpio_cfg.dout = I2S_GPIO_UNUSED;
   standardConfig.gpio_cfg.din = static_cast<gpio_num_t>(dataPin);
-  if (i2s_channel_init_std_mode(channel_, &standardConfig) != ESP_OK ||
-      i2s_channel_enable(channel_) != ESP_OK) {
-    logging::error("I2S mikrofon nije moguće konfigurirati ili uključiti.");
+  if (i2s_channel_init_std_mode(channel_, &standardConfig) != ESP_OK) {
+    logging::error("I2S mikrofon nije moguće konfigurirati.");
     close();
     return false;
   }
-  enabled_ = true;
   rightChannel_ = rightChannel;
   return true;
 }
@@ -105,7 +103,25 @@ bool I2sMicrophone::read(int16_t* samples, size_t capacity, size_t& samplesRead,
 
 VoiceCaptureResult I2sMicrophone::record(uint8_t* buffer, size_t capacity,
                                          size_t& length) {
-  return captureVoice(*this, buffer, capacity, length);
+  length = 0;
+  if (buffer == nullptr || capacity < kVoiceWavCapacity) {
+    return VoiceCaptureResult::InvalidBuffer;
+  }
+  if (channel_ == nullptr || enabled_ || i2s_channel_enable(channel_) != ESP_OK) {
+    logging::error("Snimanje nije moguće započeti: I2S kanal nije spreman.");
+    return VoiceCaptureResult::ReadFailed;
+  }
+  enabled_ = true;
+  const VoiceCaptureResult result = captureVoice(*this, buffer, capacity, length);
+  if (i2s_channel_disable(channel_) != ESP_OK) {
+    logging::error("I2S kanal nije moguće zaustaviti nakon snimanja.");
+    clearVoiceBuffer(buffer, kVoiceWavCapacity);
+    length = 0;
+    close();
+    return VoiceCaptureResult::ReadFailed;
+  }
+  enabled_ = false;
+  return result;
 }
 
 bool I2sMicrophone::close() {

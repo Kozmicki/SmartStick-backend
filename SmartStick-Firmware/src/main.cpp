@@ -2,7 +2,9 @@
 #include <freertos/task.h>
 #include <stdio.h>
 #include <atomic>
+#include <cstdlib>
 
+#include "driver/gpio.h"
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
@@ -10,6 +12,9 @@
 
 #include "config.h"
 #include "audio/MicrophoneManager.h"
+#include "audio/I2sMicrophone.h"
+#include "audio/VoiceButton.h"
+#include "audio/VoiceCommand.h"
 #include "gps/GpsFilter.h"
 #include "gps/GPSManager.h"
 #include "gps/GPSSimulator.h"
@@ -51,11 +56,14 @@ smartstick::motors::MotorOutput& selectedMotorOutput =
         : static_cast<smartstick::motors::MotorOutput&>(pwmMotorOutput);
 smartstick::motors::VibrationManager vibrationManager(selectedMotorOutput);
 smartstick::audio::MicrophoneManager microphoneManager;
+smartstick::audio::I2sMicrophone i2sMicrophone;
+smartstick::audio::VoiceButton voiceButton;
 smartstick::network::NetworkManager networkManager;
 smartstick::network::BackendClient backendClient(networkManager);
 bool identityReady = false;
 bool vibrationReady = false;
 bool microphoneReady = false;
+bool voiceButtonReady = false;
 bool networkConfigured = false;
 bool backendConfigured = false;
 bool backendConnected = false;
@@ -63,8 +71,16 @@ bool gpsSimulationStartAttempted = false;
 bool gpsSimulationStarted = false;
 bool gpsSimulationCompletionLogged = false;
 bool voiceSimulationAttempted = false;
-std::atomic<bool> voiceSimulationTaskRunning(false);
+std::atomic<bool> voiceTaskRunning(false);
 char deviceName[32] = {};
+
+uint64_t buttonPinMask(int pin) {
+  if (pin < 0 || pin > 33) {
+    smartstick::logging::error("GPIO tipke nije valjan.");
+    return 0;
+  }
+  return 1ULL << static_cast<unsigned int>(pin);
+}
 
 void microphoneSimulationTask(void*) {
   const uint8_t* audio = nullptr;
@@ -74,7 +90,30 @@ void microphoneSimulationTask(void*) {
   } else {
     smartstick::logging::error("Simulirani zvučni zapis nije moguće izraditi.");
   }
-  voiceSimulationTaskRunning = false;
+  voiceTaskRunning = false;
+  vTaskDelete(nullptr);
+}
+
+void microphoneRecordingTask(void*) {
+  uint8_t* audio = static_cast<uint8_t*>(
+      std::malloc(smartstick::audio::kVoiceWavCapacity));
+  if (audio == nullptr) {
+    smartstick::logging::error("Nema dovoljno memorije za snimanje glasovne naredbe.");
+  } else {
+    const smartstick::audio::VoiceCommandResult result = smartstick::audio::runVoiceCommand(
+        i2sMicrophone, backendClient, audio, smartstick::audio::kVoiceWavCapacity);
+    if (result == smartstick::audio::VoiceCommandResult::NoSpeech) {
+      smartstick::logging::warning("Govor nije prepoznat; pritisnite tipku za novi pokušaj.");
+    } else if (result == smartstick::audio::VoiceCommandResult::TooLong) {
+      smartstick::logging::warning("Snimka je preduga; pritisnite tipku i pokušajte ponovno.");
+    } else if (result == smartstick::audio::VoiceCommandResult::SendFailed) {
+      smartstick::logging::warning("Glasovna naredba nije uspješno obrađena.");
+    } else if (result != smartstick::audio::VoiceCommandResult::Complete) {
+      smartstick::logging::error("Snimanje glasovne naredbe nije uspjelo.");
+    }
+    std::free(audio);
+  }
+  voiceTaskRunning = false;
   vTaskDelete(nullptr);
 }
 }
@@ -90,6 +129,38 @@ void setup() {
     if (microphoneReady) {
       smartstick::logging::info(
           "Simulacija mikrofona je spremna; generira se jednokratni testni WAV tišine.");
+    }
+  } else if (!smartstick::config::kExperimentalVoiceEnabled) {
+    smartstick::logging::warning("Eksperimentalni stvarni glasovni ulaz je isključen.");
+  } else if (!smartstick::audio::validVoicePins(
+                 smartstick::pins::kMicrophoneClock,
+                 smartstick::pins::kMicrophoneWordSelect,
+                 smartstick::pins::kMicrophoneData,
+                 smartstick::pins::kVoiceButton,
+                 smartstick::pins::kMotorLeft,
+                 smartstick::pins::kMotorRight)) {
+    smartstick::logging::error(
+        "Mikrofon nije pokrenut: odaberite sigurne i različite GPIO pinove.");
+  } else {
+    gpio_config_t buttonConfig = {};
+    buttonConfig.pin_bit_mask = buttonPinMask(smartstick::pins::kVoiceButton);
+    buttonConfig.mode = GPIO_MODE_INPUT;
+    buttonConfig.pull_up_en = GPIO_PULLUP_ENABLE;
+    buttonConfig.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    buttonConfig.intr_type = GPIO_INTR_DISABLE;
+    if (gpio_config(&buttonConfig) != ESP_OK) {
+      smartstick::logging::error("Tipku za glasovne naredbe nije moguće postaviti.");
+    } else {
+      microphoneReady = i2sMicrophone.begin(
+          smartstick::pins::kMicrophoneClock,
+          smartstick::pins::kMicrophoneWordSelect,
+          smartstick::pins::kMicrophoneData,
+          smartstick::pins::kMicrophoneRightChannel);
+      voiceButtonReady = microphoneReady;
+      if (microphoneReady) {
+        smartstick::logging::info(
+            "Eksperimentalni I2S mikrofon je konfiguriran; snimanje počinje pritiskom tipke.");
+      }
     }
   }
   smartstick::logging::info("Faza 7: pokretanje vibracijskog izlaza.");
@@ -122,8 +193,9 @@ void setup() {
   networkConfigured = identityReady && networkManager.begin(deviceName);
   backendConfigured = backendClient.begin();
   smartstick::logging::info("Navigacija: upravitelj rute, GPS filtar i detektor odstupanja su spremni.");
-  smartstick::logging::info(
-      "Fizički mikrofon nije spojen; glasovni ulaz koristi simulaciju.");
+  if (smartstick::config::kMicrophoneSimulationEnabled) {
+    smartstick::logging::info("Glasovni ulaz koristi simulaciju.");
+  }
 }
 
 void loop() {
@@ -156,7 +228,7 @@ void loop() {
   }
   wasNetworkConnected = networkConnected;
 
-  if (!voiceSimulationTaskRunning && identityReady && backendConfigured &&
+  if (!voiceTaskRunning && identityReady && backendConfigured &&
       networkConnected &&
       (!backendCheckAttempted ||
        now - lastBackendCheckAt >= smartstick::config::kBackendCheckIntervalMs)) {
@@ -165,7 +237,7 @@ void loop() {
     backendConnected = backendClient.checkConnection();
   }
 
-  if (!voiceSimulationTaskRunning && backendConnected &&
+  if (!voiceTaskRunning && backendConnected &&
       (!routeFetchAttempted ||
        now - lastRouteFetchAt >= smartstick::config::kNavigationRouteCheckIntervalMs)) {
     routeFetchAttempted = true;
@@ -234,7 +306,7 @@ void loop() {
 
   smartstick::gps::GpsFix sentFix = {};
   const smartstick::telemetry::SendResult locationResult = latestLocation.send(
-      backendConnected && !voiceSimulationTaskRunning, backendClient, sentFix);
+      backendConnected && !voiceTaskRunning, backendClient, sentFix);
   if (locationResult == smartstick::telemetry::SendResult::Sent) {
     char locationLine[128];
     snprintf(locationLine, sizeof(locationLine),
@@ -249,7 +321,7 @@ void loop() {
     backendConnected = false;
   }
 
-  if (backendConnected && !voiceSimulationTaskRunning &&
+  if (backendConnected && !voiceTaskRunning &&
       (!simulatedSensorsAttempted ||
        now - lastSimulatedSensorsAt >= smartstick::config::kSimulatedSensorsIntervalMs)) {
     simulatedSensorsAttempted = true;
@@ -295,9 +367,10 @@ void loop() {
     }
   }
 
-  if (backendConnected && microphoneReady && !voiceSimulationAttempted) {
+  if (smartstick::config::kMicrophoneSimulationEnabled &&
+      backendConnected && microphoneReady && !voiceSimulationAttempted) {
     voiceSimulationAttempted = true;
-    voiceSimulationTaskRunning = true;
+    voiceTaskRunning = true;
     const BaseType_t taskCreated = xTaskCreatePinnedToCore(
         microphoneSimulationTask,
         "smartstick_voice_sim",
@@ -307,8 +380,31 @@ void loop() {
         nullptr,
         0);
     if (taskCreated != pdPASS) {
-      voiceSimulationTaskRunning = false;
+      voiceTaskRunning = false;
       smartstick::logging::error("Nije moguće pokrenuti simulaciju glasovne naredbe.");
+    }
+  }
+  if (voiceButtonReady && voiceButton.update(
+          gpio_get_level(static_cast<gpio_num_t>(smartstick::pins::kVoiceButton)) == 0,
+          static_cast<uint32_t>(now))) {
+    if (voiceTaskRunning) {
+      smartstick::logging::warning("Glasovna naredba je već u obradi.");
+    } else if (!backendConnected) {
+      smartstick::logging::warning("Glasovna naredba nije dostupna bez veze s backendom.");
+    } else {
+      voiceTaskRunning = true;
+      const BaseType_t taskCreated = xTaskCreatePinnedToCore(
+          microphoneRecordingTask,
+          "smartstick_voice",
+          smartstick::config::kMicrophoneTaskStackBytes,
+          nullptr,
+          1,
+          nullptr,
+          0);
+      if (taskCreated != pdPASS) {
+        voiceTaskRunning = false;
+        smartstick::logging::error("Nije moguće pokrenuti snimanje glasovne naredbe.");
+      }
     }
   }
 }

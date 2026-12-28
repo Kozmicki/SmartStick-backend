@@ -261,9 +261,13 @@ c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
 
 Ovlašteni uređaj šalje WAV na `POST /api/device/voice-command`. Backend koristi postojeći Whisper.cpp servis; prepoznate naredbe poput „Odvedi me do …”, „Želim ići do …” i „Postavi odredište na …” daju tekst odredišta. Ruta se stvara automatski samo uz točno jedan geokodirani rezultat, valjanu pješačku rutu i lokaciju tog uređaja staru najviše pet minuta. Kod neprepoznate naredbe, više kandidata, nedostupnih servisa ili zastarjele lokacije ruta se ne stvara. Uređajem pokrenute sesije nemaju pojedinačnog vlasnika i vidljive su samo korisnicima koji za osobu imaju ovlast `navigation:read`; obavijesti o polasku i dolasku šalju se samo korisnicima s pripadajućim ovlastima.
 
-Backend prepoznaje i konkretni spojeni zapis „Odvedime do …”, koji je opažen pri lokalnoj transkripciji. To ne jamči ispravnu transkripciju ostatka naredbe: bez potvrde korisnika može se dobiti neželjeno odredište. Stvarno snimanje i sigurnu povratnu informaciju tek treba implementirati i testirati nakon odabira mikrofona i aktivacije.
+Backend prepoznaje i konkretni spojeni zapis „Odvedime do …”, koji je opažen pri lokalnoj transkripciji. To ne jamči ispravnu transkripciju ostatka naredbe: bez potvrde korisnika može se dobiti neželjeno odredište. Stvarno snimanje treba isprobati na odabranom mikrofonu, a sigurnu povratnu informaciju tek implementirati i testirati.
 
-Za planirani INMP441 dodan je zaseban `I2sMicrophone`: može konfigurirati I2S prijem na 16 kHz i pretvarati odabrani kanal u 16-bitne mono uzorke. Modul **nije povezan s glavnom petljom**, nema zadane pinove niti se automatski uključuje. Prije uporabe treba dovršiti provjeru sukoba pinova, aktivaciju tipkom, dodjelu i oslobađanje memorije, slanje i vibracijske potvrde. Odabir I2S lijevog ili desnog kanala mora odgovarati ožičenju konkretnog modula. Kompajliranje nije potvrda ispravnosti fizičkog mikrofona ni njegova ožičenja.
+Za planirani INMP441 postoji eksperimentalni `I2sMicrophone`, koji prima I2S uzorke na 16 kHz. Kod tipke, snimanja i slanja backendu povezan je s glavnom petljom, ali **stvarni način je zadano isključen** i nije provjeren na fizičkoj opremi. Simulacija i dalje jednom šalje testnu tišinu.
+
+Stvarni način zahtijevao bi isključivanje simulacije, izričito uključivanje `SMARTSTICK_EXPERIMENTAL_VOICE_ENABLED` te odabir zasebnih pinova mikrofona i tipke u lokalnoj konfiguraciji. Zadane vrijednosti pinova su `-1`, a nevaljani, rezervirani ili međusobno preklopljeni pinovi, uključujući pinove motora, odbijaju se. Tipka koristi interni pull-up i aktivna je na niskoj razini; odabir lijevog/desnog I2S kanala mora odgovarati stvarnom modulu. Ova provjera ne potvrđuje ožičenje ni sigurnost konkretne pločice. Ne uključivati način rada prije potvrde hardvera i testiranja u kontroliranim uvjetima.
+
+Snimanje se pokreće jednim stabilnim pritiskom tipke; držanje tipke ne pokreće ponovne snimke. I2S prijem uključuje se tek tijekom snimanja te se nakon njega isključuje. Ako nema veze s backendom, dovoljno memorije, valjanog zvuka ili uspješnog odgovora, naredba ne dobiva potvrdu uspjeha. Nakon većine pogrešaka moguć je novi pokušaj; nakon kvara zaustavljanja I2S kanala može biti potrebno ponovno pokretanje uređaja. Tijekom obrade glasovne naredbe, koja može trajati do 125 sekundi, ostali uređajski zahtjevi prema backendu čekaju; njihov učinak na navigaciju nije fizički potvrđen. **Zasad se uspjeh i pogreške prijavljuju samo serijskim zapisnikom: vibracijske povratne informacije još nisu povezane.** Korisnik zato ne može samostalno znati sluša li uređaj ili je li naredba uspjela.
 
 `I2sMicrophone::record` koristi `VoiceCapture` za eksperimentalno ograničeno snimanje u mono PCM WAV: čeka početak signala najviše dvije sekunde, završava nakon oko 0,6 sekundi tišine i odbija snimku dulju od tri sekunde umjesto da je pošalje odrezanu. Zahtijeva pozivateljev spremnik od 96 044 bajta; raspoloživost te memorije na uređaju s uključenim mrežama nije potvrđena. Pogreška čitanja, nedostatak govora, preduga snimka ili premalen spremnik vraćaju različit rezultat i ne daju duljinu za slanje. Radni spremnik briše se pri neuspjehu; nakon uspjeha pozivatelj ga mora obrisati pomoću `clearVoiceBuffer` nakon obrade. To nije jamstvo sigurnog brisanja svih kopija iz memorije.
 
@@ -278,6 +282,13 @@ c++ -std=c++11 -Wall -Wextra -Werror -I src \
 c++ -std=c++11 -Wall -Wextra -Werror -I src \
   test/host/test_voice_capture.cpp -o /tmp/smartstick_voice_capture_test
 /tmp/smartstick_voice_capture_test
+c++ -std=c++11 -Wall -Wextra -Werror -I src \
+  test/host/test_voice_button.cpp -o /tmp/smartstick_voice_button_test
+/tmp/smartstick_voice_button_test
+c++ -std=c++11 -Wall -Wextra -Werror -I test/host/stubs -I src \
+  src/audio/I2sMicrophone.cpp test/host/test_i2s_microphone.cpp \
+  -o /tmp/smartstick_i2s_microphone_test
+/tmp/smartstick_i2s_microphone_test
 ```
 
 Whisper.cpp ostaje isključen po zadanim postavkama. Za stvarno prepoznavanje govora backend mora imati FFmpeg i Whisper.cpp te konfiguriran model (`WHISPER_ENABLED=true`, `WHISPER_MODEL_PATH=...`). Audio i transkript ne spremaju se u bazu; backend koristi privremeni WAV koji briše nakon obrade. HTTP prijenos u sadašnjoj LAN konfiguraciji nije šifriran, zato uređaj povezivati samo na pouzdanu lokalnu mrežu. Fizički mikrofon, stvarni hrvatski govorni uzorak i produkcijski Whisper model nisu testirani.
