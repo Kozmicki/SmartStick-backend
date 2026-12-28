@@ -6,7 +6,8 @@ const SensorReading = require('../models/sensor-reading');
 const User = require('../models/user');
 const UserPersonAccess = require('../models/user-person-access');
 const Consent = require('../models/consent');
-const { validPoint } = require('../services/navigation-providers');
+const { NavigationSession } = require('../models/navigation-session');
+const { validPoint, validRoute } = require('../services/navigation-providers');
 const { checkNavigationArrivals, checkNavigationDepartures } = require('../services/navigation-arrivals');
 const { requireDeviceAuth } = require('../middleware/device-auth');
 
@@ -112,6 +113,37 @@ function createDeviceTelemetryRouter(realtime) {
       batteryLevel: device.batteryLevel ?? null,
       lastSeen: device.lastSeen,
       firmwareVersion: device.firmwareVersion ?? null
+    });
+  });
+
+  router.get('/navigation/active', async (req, res) => {
+    const device = await refreshDeviceHeartbeat(req.device, realtime);
+    if (!device) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
+
+    const session = await NavigationSession.findOne({
+      personId: device.assignedPersonId,
+      status: 'planned',
+      expiresAt: { $gt: new Date() },
+      'route.points.0': { $exists: true }
+    }).sort({ createdAt: -1, _id: -1 }).select('_id status origin destination route createdAt').lean();
+
+    res.set('Cache-Control', 'no-store');
+    if (!session) return res.json({ session: null });
+    if (!validPoint(session.origin?.point) || !validPoint(session.destination?.point) ||
+        typeof session.destination?.label !== 'string' || !session.destination.label.trim() ||
+        !validRoute(session.route)) {
+      return res.status(502).json({ poruka: 'Pohranjena aktivna navigacijska ruta nije valjana.' });
+    }
+
+    return res.json({
+      session: {
+        id: String(session._id),
+        status: session.status,
+        origin: session.origin,
+        destination: session.destination,
+        route: session.route,
+        createdAt: session.createdAt
+      }
     });
   });
 

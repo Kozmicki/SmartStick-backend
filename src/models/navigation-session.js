@@ -38,6 +38,7 @@ const navigationSessionSchema = new mongoose.Schema({
 
 navigationSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 navigationSessionSchema.index({ userId: 1, personId: 1, createdAt: -1, _id: -1 });
+navigationSessionSchema.index({ personId: 1, status: 1, createdAt: -1, _id: -1 });
 
 module.exports = {
   NavigationSession: mongoose.model('NavigationSession', navigationSessionSchema),

@@ -4,7 +4,7 @@ const Person = require('../models/person');
 const { NavigationSession, RETENTION_MS } = require('../models/navigation-session');
 const { requireAuth } = require('../middleware/auth');
 const { canReadPerson } = require('../services/person-access');
-const { NavigationProviderError, localServiceUrl, validPoint, searchPlaces, calculateRoute } = require('../services/navigation-providers');
+const { NavigationProviderError, localServiceUrl, validPoint, validRoute, searchPlaces, calculateRoute } = require('../services/navigation-providers');
 const { pageNumber, validId, validText } = require('../utils/inputs');
 
 const router = express.Router();
@@ -128,6 +128,7 @@ router.post('/sessions/:id/route', async (req, res) => {
   if (session.status !== 'draft') return res.status(409).json({ poruka: 'Ruta se može izračunati samo za otvoreni nacrt.' });
   try {
     const route = await calculateRoute(session.origin.point, session.destination.point);
+    if (!validRoute(route)) return res.status(502).json({ poruka: 'Navigacijski servis vratio je nevaljanu rutu.' });
     if (!await allowed(req.user, session.personId, true)) return unavailable(res);
     const updated = await NavigationSession.findOneAndUpdate(
       { _id: session._id, userId: req.user._id, status: 'draft', expiresAt: { $gt: new Date() } },

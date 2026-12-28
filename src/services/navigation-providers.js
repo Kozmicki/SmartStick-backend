@@ -54,6 +54,20 @@ function validPoint(point) {
     Number.isFinite(point.longitude) && point.longitude >= -180 && point.longitude <= 180;
 }
 
+function validRoute(route) {
+  return route && typeof route === 'object' && !Array.isArray(route) &&
+    Object.keys(route).every((key) => ['points', 'distanceMeters', 'durationSeconds', 'calculatedAt'].includes(key)) &&
+    Array.isArray(route.points) && route.points.length >= 2 && route.points.length <= 25000 &&
+    route.points.every((point) =>
+      point && typeof point === 'object' && !Array.isArray(point) &&
+      Object.keys(point).every((key) => ['latitude', 'longitude'].includes(key)) &&
+      validPoint(point)
+    ) &&
+    Number.isFinite(route.distanceMeters) && route.distanceMeters >= 0 && route.distanceMeters <= 100000000 &&
+    Number.isFinite(route.durationSeconds) && route.durationSeconds >= 0 && route.durationSeconds <= 31536000 &&
+    route.calculatedAt instanceof Date && Number.isFinite(route.calculatedAt.getTime());
+}
+
 async function searchPlaces(query) {
   const base = localServiceUrl('NOMINATIM');
   if (!base) throw new NavigationProviderError('Lokalni Nominatim još nije postavljen.');
@@ -133,7 +147,12 @@ async function calculateRoute(origin, destination) {
     if (points.length > 25000) throw new NavigationProviderError('Ruta sadrži previše točaka.', 502);
   }
   if (points.length < 2) throw new NavigationProviderError('Valhalla nije vratila potpunu rutu.', 502);
-  return { points, distanceMeters: trip.summary.length * 1000, durationSeconds: trip.summary.time, calculatedAt: new Date() };
+  return {
+    points,
+    distanceMeters: trip.summary.length * 1000,
+    durationSeconds: trip.summary.time,
+    calculatedAt: new Date()
+  };
 }
 
-module.exports = { NavigationProviderError, localServiceUrl, validPoint, searchPlaces, calculateRoute };
+module.exports = { NavigationProviderError, localServiceUrl, validPoint, validRoute, searchPlaces, calculateRoute };

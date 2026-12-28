@@ -51,6 +51,10 @@ c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
 
 Za integracijsku provjeru backend telemetrije postaviti `TEST_MONGODB_URI` na zasebnu lokalnu MongoDB instancu i pokrenuti `node --test tests/realtime.integration.test.js` iz korijena repozitorija. Bez te varijable integracijski test se preskače; zasebni `node --test tests/device-telemetry.test.js` provjerava validaciju i označavanje izvora bez baze podataka. Fizički GPS prijamnik, prijenos firmwarea na pločicu i stvarni uređajski test telemetrije nisu obuhvaćeni ovom fazom.
 
+## Faza 5 – navigacijska ruta s backendom
+
+Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u MongoDB-u. Uređaj ovlašten svojim tokenom može dohvatiti najnoviju neisteklu planiranu rutu za dodijeljenu osobu putem `GET /api/device/navigation/active`; odgovor sadrži identifikator sesije, polazište, odredište i provjerenu geometriju rute, a `session: null` znači da trenutačno nema aktivne rute. Odgovor se ne sprema lokalno na ESP32; backend je izvor trajno pohranjene sesije i rute.
+
 ## Struktura
 
 Struktura trenutačne verzije:

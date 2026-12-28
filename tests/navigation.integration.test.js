@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const mongoose = require('mongoose');
 const { createApp } = require('../src/app');
 const { createInitialAdmin } = require('../src/services/bootstrap-admin');
@@ -13,6 +13,7 @@ const UserPersonAccess = require('../src/models/user-person-access');
 const Consent = require('../src/models/consent');
 const Location = require('../src/models/location');
 const { NavigationSession, RETENTION_MS } = require('../src/models/navigation-session');
+const { validRoute } = require('../src/services/navigation-providers');
 
 function encodeShape(points) {
   let previous = [0, 0];
@@ -29,6 +30,19 @@ function encodeShape(points) {
     return encoded + String.fromCharCode(delta + 63);
   }).join('')).join('');
 }
+
+test('validira geometriju i metapodatke navigacijske rute', () => {
+  const route = {
+    points: [{ latitude: 43.055, longitude: 17.43 }, { latitude: 43.056, longitude: 17.431 }],
+    distanceMeters: 1200,
+    durationSeconds: 600,
+    calculatedAt: new Date()
+  };
+  assert.equal(validRoute(route), true);
+  assert.equal(validRoute({ ...route, points: [{ latitude: 91, longitude: 17 }, route.points[1]] }), false);
+  assert.equal(validRoute({ ...route, durationSeconds: Infinity }), false);
+  assert.equal(validRoute({ ...route, calculatedAt: '2026-01-01T00:00:00.000Z' }), false);
+});
 
 test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
   skip: !process.env.TEST_MONGODB_URI && 'Za integracijski test postavite TEST_MONGODB_URI'
@@ -72,10 +86,18 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     const userToken = await login('nav@example.com', 'drugalozinka123');
     const otherToken = await login('other@example.com', 'drugalozinka123');
     const person = await Person.create({ name: 'Marko', surname: 'Marić' });
-    const device = await Device.create({ deviceId: 'navigacijski-test', serialNumber: 'nav-1', tokenHash: randomBytes(32).toString('hex'), assignedPersonId: person._id });
+    const deviceToken = randomBytes(32).toString('base64url');
+    const device = await Device.create({
+      deviceId: 'navigacijski-test',
+      serialNumber: 'nav-1',
+      tokenHash: createHash('sha256').update(deviceToken).digest('hex'),
+      assignedPersonId: person._id
+    });
     await Location.create({ personId: person._id, deviceId: device._id, latitude: 43.055, longitude: 17.43, source: 'simulation', timestamp: new Date() });
     const personId = String(person._id);
     const destination = { label: 'Dvorana', point: { latitude: 43.056, longitude: 17.431 } };
+    assert.equal((await request('/api/device/navigation/active')).status, 401);
+    assert.deepEqual(await (await request('/api/device/navigation/active', 'GET', deviceToken)).json(), { session: null });
     const createGrant = async (userId, permissions) => {
       const response = await request('/api/access', 'POST', adminToken, { userId, personId, permissions });
       assert.equal(response.status, 201);
@@ -153,6 +175,26 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.equal(String(activeRoute.session._id), String(session._id));
     assert.deepEqual(activeRoute.session.route.points, plannedSession.route.points);
     assert.deepEqual(await (await request(`/api/navigation/sessions/active?personId=${personId}`, 'GET', otherToken)).json(), { session: null });
+    const deviceActiveResponse = await request('/api/device/navigation/active', 'GET', deviceToken);
+    assert.equal(deviceActiveResponse.status, 200);
+    assert.equal(deviceActiveResponse.headers.get('cache-control'), 'no-store');
+    const deviceActiveRoute = (await deviceActiveResponse.json()).session;
+    assert.equal(deviceActiveRoute.id, String(session._id));
+    assert.equal(deviceActiveRoute.status, 'planned');
+    assert.deepEqual(deviceActiveRoute.route.points, plannedSession.route.points);
+    assert.equal(deviceActiveRoute.userId, undefined);
+
+    const otherSessionResponse = await request('/api/navigation/sessions', 'POST', otherToken, { personId, destination });
+    assert.equal(otherSessionResponse.status, 201);
+    const otherSession = (await otherSessionResponse.json()).session;
+    const otherPlannedResponse = await request(`/api/navigation/sessions/${otherSession._id}/route`, 'POST', otherToken);
+    assert.equal(otherPlannedResponse.status, 200);
+    const latestDeviceRoute = await (await request('/api/device/navigation/active', 'GET', deviceToken)).json();
+    assert.equal(latestDeviceRoute.session.id, String(otherSession._id));
+    assert.equal((await request(`/api/navigation/sessions/${otherSession._id}/finish`, 'POST', otherToken)).status, 200);
+    const previousDeviceRoute = await (await request('/api/device/navigation/active', 'GET', deviceToken)).json();
+    assert.equal(previousDeviceRoute.session.id, String(session._id));
+
     const listed = await (await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).json();
     assert.equal(listed.sessions[0].route.points, undefined);
     assert.equal((await request(`/api/navigation/sessions/${session._id}/route`, 'POST', userToken)).status, 409);
@@ -160,6 +202,7 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     const finished = await (await request(`/api/navigation/sessions/${session._id}/finish`, 'POST', userToken)).json();
     assert.equal(finished.session.status, 'finished');
     assert.deepEqual(await (await request(`/api/navigation/sessions/active?personId=${personId}`, 'GET', userToken)).json(), { session: null });
+    assert.deepEqual(await (await request('/api/device/navigation/active', 'GET', deviceToken)).json(), { session: null });
     assert.equal(new Date(finished.session.expiresAt).getTime() - new Date(finished.session.finishedAt).getTime(), RETENTION_MS);
     assert.equal((await request(`/api/access/${grantId}`, 'DELETE', adminToken)).status, 200);
     assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'GET', userToken)).status, 404);
