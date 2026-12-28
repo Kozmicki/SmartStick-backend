@@ -252,6 +252,7 @@ void NetworkManager::handleWifiEvent(esp_event_base_t eventBase,
   if (eventBase == IP_EVENT && eventId == IP_EVENT_STA_GOT_IP) {
     portENTER_CRITICAL(&eventMux_);
     wifiGotIpEvent_ = true;
+    wifiDisconnectedEvent_ = false;
     portEXIT_CRITICAL(&eventMux_);
     return;
   }
@@ -259,6 +260,7 @@ void NetworkManager::handleWifiEvent(esp_event_base_t eventBase,
   if (eventBase == WIFI_EVENT && eventId == WIFI_EVENT_STA_DISCONNECTED) {
     portENTER_CRITICAL(&eventMux_);
     wifiDisconnectedEvent_ = true;
+    wifiGotIpEvent_ = false;
     portEXIT_CRITICAL(&eventMux_);
   }
 }

@@ -8,8 +8,9 @@ const { validPoint, validRoute, simplifyRouteForDevice } = require('../services/
 const { checkNavigationArrivals, checkNavigationDepartures } = require('../services/navigation-arrivals');
 const { permittedAlertRecipients } = require('../services/notification-recipients');
 const { requireDeviceAuth } = require('../middleware/device-auth');
+const { validText } = require('../utils/inputs');
 
-const allowedFields = new Set(['location', 'batteryLevel', 'sensors', 'alerts']);
+const allowedFields = new Set(['location', 'batteryLevel', 'batterySource', 'firmwareVersion', 'sensors', 'alerts']);
 
 function validLocation(location) {
   if (!location || typeof location !== 'object' || Array.isArray(location) ||
@@ -38,11 +39,12 @@ function locationSourceFields(location) {
 function validSensors(sensors) {
   return Array.isArray(sensors) && sensors.length <= 16 && sensors.every((sensor) =>
     sensor && typeof sensor === 'object' && !Array.isArray(sensor) &&
-    Object.keys(sensor).every((key) => ['type', 'value', 'unit'].includes(key)) &&
+    Object.keys(sensor).every((key) => ['type', 'value', 'unit', 'source'].includes(key)) &&
     typeof sensor.type === 'string' && /^[a-z][a-z0-9_]{0,39}$/.test(sensor.type) &&
     typeof sensor.value === 'number' && Number.isFinite(sensor.value) &&
     sensor.value >= -1_000_000 && sensor.value <= 1_000_000 &&
-    (sensor.unit === undefined || (typeof sensor.unit === 'string' && sensor.unit.length <= 16))
+    (sensor.unit === undefined || (typeof sensor.unit === 'string' && sensor.unit.length <= 16)) &&
+    (sensor.source === undefined || ['device', 'simulation'].includes(sensor.source))
   );
 }
 
@@ -96,6 +98,7 @@ function createDeviceTelemetryRouter(realtime) {
     res.set('Cache-Control', 'no-store').json({
       status: device.status,
       batteryLevel: device.batteryLevel ?? null,
+      batterySource: device.batterySource ?? null,
       lastSeen: device.lastSeen,
       firmwareVersion: device.firmwareVersion ?? null
     });
@@ -150,6 +153,8 @@ function createDeviceTelemetryRouter(realtime) {
         !Object.keys(body).length ||
         (body.location !== undefined && !validLocation(body.location)) ||
         (body.batteryLevel !== undefined && (typeof body.batteryLevel !== 'number' || !Number.isInteger(body.batteryLevel) || body.batteryLevel < 0 || body.batteryLevel > 100)) ||
+        (body.batterySource !== undefined && (body.batteryLevel === undefined || !['device', 'simulation'].includes(body.batterySource))) ||
+        (body.firmwareVersion !== undefined && !validText(body.firmwareVersion)) ||
         (body.sensors !== undefined && (!validSensors(body.sensors) || body.sensors.length < 1)) ||
         (body.alerts !== undefined && (!validAlerts(body.alerts) || body.alerts.length < 1))) {
       return res.status(400).json({ poruka: 'Telemetrija uređaja nije valjana.' });
@@ -157,7 +162,10 @@ function createDeviceTelemetryRouter(realtime) {
 
     const receivedAt = new Date();
     const updatedDevice = await recordDeviceHeartbeat(device, {
-      ...(body.batteryLevel === undefined ? {} : { batteryLevel: body.batteryLevel })
+      ...(body.batteryLevel === undefined ? {} : {
+        batteryLevel: body.batteryLevel, batterySource: body.batterySource ?? 'device'
+      }),
+      ...(body.firmwareVersion === undefined ? {} : { firmwareVersion: body.firmwareVersion.trim() })
     });
     if (!updatedDevice) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
 
@@ -203,10 +211,11 @@ function createDeviceTelemetryRouter(realtime) {
         type: sensor.type,
         value: sensor.value,
         unit: sensor.unit,
+        source: sensor.source ?? 'device',
         timestamp: receivedAt
       })));
       await realtime?.publishSensors(device.assignedPersonId, readings.map((reading) => ({
-        type: reading.type, value: reading.value, unit: reading.unit, timestamp: reading.timestamp
+        type: reading.type, value: reading.value, unit: reading.unit, source: reading.source, timestamp: reading.timestamp
       })));
     }
 

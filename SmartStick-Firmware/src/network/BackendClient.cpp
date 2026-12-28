@@ -436,6 +436,38 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
   return false;
 }
 
+bool BackendClient::sendSimulatedSensors() {
+  if (!configured_ || !networkManager_.isConnected()) {
+    return false;
+  }
+
+  const char payload[] =
+      "{\"batteryLevel\":80,\"batterySource\":\"simulation\","
+      "\"firmwareVersion\":\"" SMARTSTICK_FIRMWARE_VERSION "\","
+      "\"sensors\":[{\"type\":\"temperature\",\"value\":22.0,"
+      "\"unit\":\"C\",\"source\":\"simulation\"}]}";
+  char response[1024];
+  size_t responseLength = 0;
+  int responseCode = 0;
+  if (!performDeviceRequest(
+          "/api/device/telemetry", HTTP_METHOD_POST, "application/json",
+          reinterpret_cast<const uint8_t*>(payload), sizeof(payload) - 1,
+          config::kBackendTimeoutMs, response, sizeof(response),
+          responseLength, responseCode)) {
+    logging::error("Slanje simulirane baterije i senzora nije uspjelo.");
+    return false;
+  }
+  if (responseCode != 200) {
+    char errorMessage[112];
+    std::snprintf(errorMessage, sizeof(errorMessage),
+        "Simulirana telemetrija nije prihvaćena; HTTP rezultat: %d.", responseCode);
+    logging::warning(errorMessage);
+    return false;
+  }
+  logging::info("Simulirani podaci baterije i temperature su poslani.");
+  return true;
+}
+
 bool BackendClient::sendVoiceCommand(const uint8_t* audio, size_t audioLength) {
   if (!configured_ || !networkManager_.isConnected()) {
     logging::warning(

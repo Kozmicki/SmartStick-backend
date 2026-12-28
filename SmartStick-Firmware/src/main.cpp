@@ -1,6 +1,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <stdio.h>
+#include <atomic>
 
 #include "esp_event.h"
 #include "esp_netif.h"
@@ -20,6 +21,7 @@
 #include "network/BackendClient.h"
 #include "network/NetworkManager.h"
 #include "pins.h"
+#include "telemetry/LatestLocation.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -34,6 +36,7 @@ smartstick::gps::GPSSimulator gpsSimulator(
     smartstick::config::kGpsSimulationIntervalMs,
     smartstick::config::kGpsSimulationAccuracyMeters);
 smartstick::gps::GPSManager gpsManager(gpsSimulator);
+smartstick::telemetry::LatestLocation latestLocation;
 smartstick::gps::GpsFilter gpsFilter(
     smartstick::config::kGpsFilterSmoothingFactor,
     smartstick::config::kGpsFilterMaximumAccuracyMeters);
@@ -60,7 +63,7 @@ bool gpsSimulationStartAttempted = false;
 bool gpsSimulationStarted = false;
 bool gpsSimulationCompletionLogged = false;
 bool voiceSimulationAttempted = false;
-volatile bool voiceSimulationTaskRunning = false;
+std::atomic<bool> voiceSimulationTaskRunning(false);
 char deviceName[32] = {};
 
 void microphoneSimulationTask(void*) {
@@ -74,7 +77,6 @@ void microphoneSimulationTask(void*) {
   voiceSimulationTaskRunning = false;
   vTaskDelete(nullptr);
 }
-
 }
 
 void setup() {
@@ -130,6 +132,9 @@ void loop() {
   static unsigned long lastRouteFetchAt = 0;
   static bool backendCheckAttempted = false;
   static bool routeFetchAttempted = false;
+  static bool wasNetworkConnected = false;
+  static bool simulatedSensorsAttempted = false;
+  static unsigned long lastSimulatedSensorsAt = 0;
   static bool vibrationErrorReported = false;
   static uint32_t lastSimulationRouteRevision = 0;
   static unsigned long lastDeviationLogAt = 0;
@@ -140,12 +145,19 @@ void loop() {
       static_cast<unsigned long>(esp_timer_get_time() / 1000);
 
   networkManager.loop();
-  if (!networkManager.isConnected()) {
+  const bool networkConnected = networkManager.isConnected();
+  if (!networkConnected) {
     backendConnected = false;
+    backendCheckAttempted = false;
+    simulatedSensorsAttempted = false;
+  } else if (!wasNetworkConnected) {
+    backendCheckAttempted = false;
+    routeFetchAttempted = false;
   }
+  wasNetworkConnected = networkConnected;
 
   if (!voiceSimulationTaskRunning && identityReady && backendConfigured &&
-      networkManager.isConnected() &&
+      networkConnected &&
       (!backendCheckAttempted ||
        now - lastBackendCheckAt >= smartstick::config::kBackendCheckIntervalMs)) {
     lastBackendCheckAt = now;
@@ -171,7 +183,7 @@ void loop() {
     }
   }
 
-  if (backendConnected && gpsSimulationStarted) {
+  if (gpsSimulationStarted) {
     if (lastSimulationRouteRevision != routeManager.revision()) {
       lastSimulationRouteRevision = routeManager.revision();
       if (routeManager.hasActiveRoute()) {
@@ -180,6 +192,7 @@ void loop() {
     }
     smartstick::gps::GpsFix fix = {};
     if (gpsManager.poll(fix)) {
+      latestLocation.update(fix);
       smartstick::gps::GpsFix filteredFix = {};
       if (gpsFilter.update(fix, filteredFix) && routeManager.hasActiveRoute()) {
         smartstick::navigation::DeviationResult deviation = {};
@@ -216,21 +229,33 @@ void loop() {
         lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
       }
 
-      if (!voiceSimulationTaskRunning) {
-        if (backendClient.sendLocation(fix)) {
-          char locationLine[128];
-          snprintf(locationLine, sizeof(locationLine),
-              "SIMULACIJA GPS: %.7f, %.7f; brzina %.1f m/s.",
-              fix.latitude, fix.longitude, fix.speedMetersPerSecond);
-          smartstick::logging::info(locationLine);
-          if (gpsManager.isFinished() && !gpsSimulationCompletionLogged) {
-            gpsSimulationCompletionLogged = true;
-            smartstick::logging::info("GPS simulacija je stigla do završne koordinate.");
-          }
-        } else {
-          backendConnected = false;
-        }
-      }
+    }
+  }
+
+  smartstick::gps::GpsFix sentFix = {};
+  const smartstick::telemetry::SendResult locationResult = latestLocation.send(
+      backendConnected && !voiceSimulationTaskRunning, backendClient, sentFix);
+  if (locationResult == smartstick::telemetry::SendResult::Sent) {
+    char locationLine[128];
+    snprintf(locationLine, sizeof(locationLine),
+        "SIMULACIJA GPS: %.7f, %.7f; brzina %.1f m/s.",
+        sentFix.latitude, sentFix.longitude, sentFix.speedMetersPerSecond);
+    smartstick::logging::info(locationLine);
+    if (gpsManager.isFinished() && !gpsSimulationCompletionLogged) {
+      gpsSimulationCompletionLogged = true;
+      smartstick::logging::info("GPS simulacija je stigla do završne koordinate.");
+    }
+  } else if (locationResult == smartstick::telemetry::SendResult::Failed) {
+    backendConnected = false;
+  }
+
+  if (backendConnected && !voiceSimulationTaskRunning &&
+      (!simulatedSensorsAttempted ||
+       now - lastSimulatedSensorsAt >= smartstick::config::kSimulatedSensorsIntervalMs)) {
+    simulatedSensorsAttempted = true;
+    lastSimulatedSensorsAt = now;
+    if (!backendClient.sendSimulatedSensors()) {
+      backendConnected = false;
     }
   }
 

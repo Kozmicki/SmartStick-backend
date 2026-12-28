@@ -141,6 +141,7 @@ function createRealtime() {
       personId: String(personId),
       status: device.status,
       batteryLevel: device.batteryLevel ?? null,
+      batterySource: device.batterySource ?? null,
       lastSeen: device.lastSeen
     });
   }

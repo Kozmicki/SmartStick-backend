@@ -297,7 +297,7 @@ async function personSummary(person) {
   else {
     const device = deviceResult.value.devices[0];
     deviceText = device
-      ? `Uređaj: ${device.status === 'online' ? 'na mreži' : 'izvan mreže'}${device.batteryLevel == null ? '' : `, baterija ${device.batteryLevel}%`}`
+      ? `Uređaj: ${device.status === 'online' ? 'na mreži' : 'izvan mreže'}${device.batteryLevel == null ? '' : `, baterija ${device.batteryLevel}%${device.batterySource === 'simulation' ? ' (SIMULACIJA)' : ''}`}`
       : 'Uređaj nije dostupan ili nemate ovlast.';
   }
   let locationText;
@@ -374,7 +374,7 @@ async function loadPerson(id, sequence) {
   else {
     const device = deviceResult.value.devices[0];
     deviceLines = device
-      ? [`Status: ${device.status === 'online' ? 'na mreži' : 'izvan mreže'}.`, `Baterija: ${device.batteryLevel == null ? 'podatak nije dostupan' : `${device.batteryLevel}%`}.`, `Posljednje javljanje: ${formatTime(device.lastSeen)}.`]
+      ? [`Status: ${device.status === 'online' ? 'na mreži' : 'izvan mreže'}.`, `Baterija: ${device.batteryLevel == null ? 'podatak nije dostupan' : `${device.batteryLevel}%${device.batterySource === 'simulation' ? ' (SIMULACIJA)' : ''}`}.`, `Posljednje javljanje: ${formatTime(device.lastSeen)}.`]
       : ['Uređaj nije dostupan ili nemate ovlast za njegov pregled.'];
   }
   let locationLines;
@@ -387,7 +387,7 @@ async function loadPerson(id, sequence) {
   const sensorLines = sensorResult.status === 'rejected'
     ? [sensorResult.reason.status === 404 ? 'Senzorski podaci nisu dostupni ili nemate ovlast za pregled.' : `Učitavanje senzora nije uspjelo: ${sensorResult.reason.message}`]
     : sensorResult.value.readings.slice(0, 5).map((reading) =>
-      `${reading.type}: ${reading.value}${reading.unit ? ` ${reading.unit}` : ''} · ${formatTime(reading.timestamp)}.`
+      `${reading.type}: ${reading.value}${reading.unit ? ` ${reading.unit}` : ''}${reading.source === 'simulation' ? ' (SIMULACIJA)' : ''} · ${formatTime(reading.timestamp)}.`
     );
   details.replaceChildren(
     detailCard('SmartStick uređaj', deviceLines),

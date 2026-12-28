@@ -277,6 +277,28 @@ node --test tests/device-voice.test.js tests/whisper.test.js
 TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integration.test.js
 ```
 
+## Faza 9 – telemetrija i stabilnost
+
+Uređaj uz GPS šalje verziju firmwarea te svakih 60 sekundi simuliranu bateriju od 80 % i simuliranu temperaturu od 22 °C. Ti podaci nisu stvarna mjerenja; backend i korisničko sučelje označavaju ih kao simulaciju. SOS i pad ne simuliraju se niti šalju bez stvarnog izvora. Za stvarne podatke potrebni su odgovarajući senzori, ožičenje i njihovi upravljački programi. Firmware trenutačno ne učitava administrativne intervale iz `/api/device/config`.
+
+Wi-Fi i Bluetooth PAN ponovno se povezuju nakon prekida, a nakon povratka mreže firmware odmah ponovno provjerava backend. GPS simulacija nastavlja se tijekom prekida. U RAM-u zadržava samo najnoviju lokaciju; nakon oporavka veze šalje se ona, a međutočke propuštene tijekom prekida ne spremaju se naknadno. Ako slanje ne uspije, sljedeći pokušaj koristi posljednju raspoloživu točku. Po ponovnom pokretanju uređaja podaci iz RAM-a se gube.
+
+Izolirani host test provjerava odbijanje slanja bez veze, neuspjelo slanje i slanje najnovije lokacije nakon oporavka. Ne simulira rad Bluetooth ili Wi-Fi upravljačkog programa:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
+  src/gps/GPSSimulator.cpp src/navigation/RouteManager.cpp \
+  test/host/test_latest_location.cpp -o /tmp/smartstick_latest_location_test
+/tmp/smartstick_latest_location_test
+```
+
+Za integracijske testove koristiti zasebnu lokalnu MongoDB instancu:
+
+```sh
+TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test \
+  tests/device-telemetry.test.js tests/realtime.integration.test.js
+```
+
 ## Mrežna arhitektura i Bluetooth
 
 Bluetooth Serial/SPP nije isto što i Bluetooth PAN/BNEP. SmartStick je PANU klijent; kod konfiguriranog naziva sam traži mobitel, a bez njega čeka uparivanje koje pokrene mobitel. Vidljivost na popisu mobitela ovisi o podršci mobitela. Bluetooth tethering mora biti omogućen da bi ESP32 mogao uspostaviti PANU→NAP vezu i dobiti IP adresu. Nesigurni legacy PIN zahtjevi se odbijaju. Budući da uređaj nema zaslon ni tipku za potvrdu, prihvaća SSP bez usporedbe koda; Bluetooth naziv nije dokaz identiteta. Uparivati samo u pouzdanom okruženju. Wi-Fi STA hostname i Bluetooth naziv ESP32 postavljaju se na `SmartStick` uz prvih šest znakova `serialNumber`; taj Wi-Fi hostname nije access-point SSID.

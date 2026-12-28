@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { locationSourceFields, validLocation } = require('../src/routes/device-telemetry');
+const { locationSourceFields, validLocation, validSensors } = require('../src/routes/device-telemetry');
 
 test('telemetry distinguishes simulated GPS fixes from physical device fixes', () => {
   const baseFix = { latitude: 43.05, longitude: 17.43, accuracy: 5, speed: 15 };
@@ -17,4 +17,12 @@ test('telemetry distinguishes simulated GPS fixes from physical device fixes', (
 
   assert.equal(validLocation({ ...baseFix, source: 'unknown' }), false);
   assert.equal(validLocation({ ...baseFix, source: null }), false);
+});
+
+test('senzorska telemetrija razlikuje simulirana očitanja i odbija nevaljan izvor', () => {
+  const temperature = { type: 'temperature', value: 22, unit: 'C' };
+  assert.equal(validSensors([temperature]), true);
+  assert.equal(validSensors([{ ...temperature, source: 'simulation' }]), true);
+  assert.equal(validSensors([{ ...temperature, source: 'unknown' }]), false);
+  assert.equal(validSensors([{ ...temperature, source: null }]), false);
 });

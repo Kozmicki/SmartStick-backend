@@ -6,6 +6,7 @@ const sensorReadingSchema = new mongoose.Schema({
   type: { type: String, required: true, trim: true, maxlength: 40 },
   value: { type: Number, required: true, min: -1000000, max: 1000000 },
   unit: { type: String, trim: true, maxlength: 16 },
+  source: { type: String, enum: ['device', 'simulation'] },
   timestamp: { type: Date, required: true }
 }, { timestamps: true });
 

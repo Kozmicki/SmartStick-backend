@@ -14,6 +14,7 @@ const deviceSchema = new mongoose.Schema({
   firmwareVersion: { type: String, trim: true, maxlength: 100 },
   configuration: { type: deviceConfigurationSchema, default: () => ({}) },
   batteryLevel: { type: Number, min: 0, max: 100 },
+  batterySource: { type: String, enum: ['device', 'simulation'] },
   status: { type: String, enum: ['online', 'offline'], default: 'offline' },
   lastSeen: Date,
   lastLocation: {

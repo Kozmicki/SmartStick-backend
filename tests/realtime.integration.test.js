@@ -228,6 +228,37 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(alertUpdate.notification.type, 'sos');
     assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:test-event-1` }), 1);
 
+    const simulatedSensorEvent = nextEvent(caregiver, 'sensor:update');
+    const simulatedBatteryEvent = nextEvent(caregiver, 'device:update');
+    const simulatedSensors = await request('/api/device/telemetry', 'POST', deviceToken, {
+      batteryLevel: 80,
+      batterySource: 'simulation',
+      firmwareVersion: '0.1.0',
+      sensors: [{ type: 'temperature', value: 22, unit: 'C', source: 'simulation' }]
+    });
+    assert.equal(simulatedSensors.status, 200);
+    const [sensorSimulationUpdate, batterySimulationUpdate] = await Promise.all([
+      simulatedSensorEvent, simulatedBatteryEvent
+    ]);
+    assert.equal(sensorSimulationUpdate.sensors[0].source, 'simulation');
+    assert.equal(batterySimulationUpdate.batterySource, 'simulation');
+    const storedSensor = await SensorReading.findOne({ deviceId: device._id, type: 'temperature' });
+    assert.equal(storedSensor.source, 'simulation');
+    const storedDevice = await Device.findById(device._id);
+    assert.equal(storedDevice.batteryLevel, 80);
+    assert.equal(storedDevice.batterySource, 'simulation');
+    assert.equal(storedDevice.firmwareVersion, '0.1.0');
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      batterySource: 'simulation'
+    })).status, 400);
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      batteryLevel: 80, batterySource: 'unknown'
+    })).status, 400);
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      batteryLevel: 82
+    })).status, 200);
+    assert.equal((await Device.findById(device._id)).batterySource, 'device');
+
     const deviceDeparturePoint = { latitude: 43.0534, longitude: 17.4332 };
     const deviceArrivalDestination = { latitude: 43.054, longitude: 17.4332 };
     const deviceArrivalSession = await NavigationSession.create({
@@ -454,7 +485,9 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
 
     const sensorHistory = await request(`/api/sensors?personId=${personId}`, 'GET', userToken);
     assert.equal(sensorHistory.status, 200);
-    assert.equal((await sensorHistory.json()).readings[0].value, 76);
+    const historyReadings = (await sensorHistory.json()).readings;
+    assert.ok(historyReadings.some((reading) => reading.type === 'heart_rate' && reading.value === 76));
+    assert.ok(historyReadings.some((reading) => reading.type === 'temperature' && reading.source === 'simulation'));
     const hiddenSourceId = await request('/api/notifications', 'GET', userToken);
     assert.equal(hiddenSourceId.status, 200);
     assert.equal((await hiddenSourceId.json()).notifications[0].sourceEventId, undefined);
