@@ -103,6 +103,11 @@ bool I2sMicrophone::read(int16_t* samples, size_t capacity, size_t& samplesRead,
   return true;
 }
 
+VoiceCaptureResult I2sMicrophone::record(uint8_t* buffer, size_t capacity,
+                                         size_t& length) {
+  return captureVoice(*this, buffer, capacity, length);
+}
+
 bool I2sMicrophone::close() {
   if (channel_ == nullptr) return true;
   if (enabled_) {
