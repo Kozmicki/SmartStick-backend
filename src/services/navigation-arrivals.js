@@ -3,6 +3,7 @@ const { NavigationSession, RETENTION_MS } = require('../models/navigation-sessio
 const Device = require('../models/device');
 const Person = require('../models/person');
 const { distanceToSegmentMeters } = require('./navigation-geometry');
+const { validPoint } = require('./navigation-providers');
 const { permittedAlertRecipients } = require('./notification-recipients');
 
 const ARRIVAL_RADIUS_METERS = 50;
@@ -68,7 +69,7 @@ async function checkNavigationDepartures(location, realtime, sessionId) {
     if (location.simulationKind !== 'firmware_gps' &&
         distanceMeters(session.origin.point, location) < DEPARTURE_DISTANCE_METERS) continue;
 
-    const routePoints = [session.origin.point, ...session.route.points, session.destination.point];
+    const routePoints = session.route.points;
     let onRoute = false;
     for (let index = 1; index < routePoints.length; index++) {
       if (distanceToSegmentMeters(location, routePoints[index - 1], routePoints[index]) <= ROUTE_CORRIDOR_METERS) {
@@ -136,14 +137,16 @@ async function checkNavigationArrivals(location, realtime, sessionId) {
     expiresAt: { $gt: now },
     'route.points.1': { $exists: true },
     $or: [{ deviceId: { $exists: false } }, { deviceId: location.deviceId }]
-  }).select('_id userId deviceId personId origin destination');
+  }).select('_id userId deviceId personId origin destination route.points');
 
   let context;
   let completedCount = 0;
   for (const session of sessions) {
     if (location.simulationKind === 'firmware_gps') {
-      if (Math.abs(location.latitude - session.destination.point.latitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE ||
-          Math.abs(location.longitude - session.destination.point.longitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE) continue;
+      const routeEnd = session.route.points.at(-1);
+      if (!validPoint(routeEnd)) throw new Error('Završna točka simulirane rute nije valjana.');
+      if (Math.abs(location.latitude - routeEnd.latitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE ||
+          Math.abs(location.longitude - routeEnd.longitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE) continue;
     } else if (distanceMeters(location, session.destination.point) > ARRIVAL_RADIUS_METERS) continue;
 
     const sourceEventId = `navigation-arrival:${session._id}`;
@@ -166,9 +169,11 @@ async function checkNavigationArrivals(location, realtime, sessionId) {
             sourceEventId,
             type: 'navigation_arrival',
             title: location.simulationKind === 'firmware_gps'
-              ? 'SIMULACIJA: Uređaj je stigao na odredište'
+              ? 'SIMULACIJA: Uređaj je stigao do kraja izračunate rute'
               : 'Uređaj je stigao na odredište',
-            message: routeDescription(context.device, context.person, session)
+            message: location.simulationKind === 'firmware_gps'
+              ? `${routeDescription(context.device, context.person, session)} Kraj rute ne potvrđuje dolazak do adrese.`
+              : routeDescription(context.device, context.person, session)
           });
           created = true;
         } catch (error) {

@@ -459,7 +459,7 @@ function renderMapRoute(session, location) {
     mapRouteProgressMeters = 0;
   }
   mapRouteNote = session
-    ? ` Plava crta prikazuje preostali dio rute do odredišta; početak: ${locationSource(session.origin)}.`
+    ? ` Plava crta počinje projekcijom lokacije na izračunatu rutu i ne prikazuje put do nje; kraj ne mora biti na adresi. Početak: ${locationSource(session.origin)}.`
     : '';
   if (!mapInstance) return;
   if (!session?.route?.points?.length) {
@@ -468,8 +468,6 @@ function renderMapRoute(session, location) {
     return;
   }
   const routePoints = [...session.route.points];
-  if (distanceMeters(session.origin.point, routePoints[0]) > 1) routePoints.unshift(session.origin.point);
-  if (distanceMeters(routePoints.at(-1), session.destination.point) > 1) routePoints.push(session.destination.point);
   let points = routePoints.map((point) => [point.latitude, point.longitude]);
   if (location?.timestamp && Date.parse(location.timestamp) >= Date.parse(session.origin.timestamp)) {
     const currentLocation = { lat: location.latitude, lng: location.longitude };
@@ -502,8 +500,11 @@ function renderMapRoute(session, location) {
     }
     if (nearest) {
       mapRouteProgressMeters = Math.max(mapRouteProgressMeters, nearest.distanceAlong);
+      const from = routePoints[nearest.index];
+      const to = routePoints[nearest.index + 1];
       points = [
-        [currentLocation.lat, currentLocation.lng],
+        [from.latitude + nearest.fraction * (to.latitude - from.latitude),
+          from.longitude + nearest.fraction * (to.longitude - from.longitude)],
         ...routePoints.slice(nearest.index + 1).map((point) => [point.latitude, point.longitude])
       ];
     }

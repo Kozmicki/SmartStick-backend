@@ -110,15 +110,8 @@ function createDeviceTelemetryRouter(realtime) {
         !validRoute(session.route)) {
       return res.status(502).json({ poruka: 'Pohranjena aktivna navigacijska ruta nije valjana.' });
     }
-    const destination = session.destination.point;
-    const lastPoint = session.route.points.at(-1);
-    const needsDestination = lastPoint.latitude !== destination.latitude ||
-      lastPoint.longitude !== destination.longitude;
-    const route = simplifyRouteForDevice(session.route, needsDestination ? 511 : 512);
+    const route = simplifyRouteForDevice(session.route);
     if (!route) return res.status(422).json({ poruka: 'Ruta je previše složena za siguran prijenos na uređaj.' });
-    if (needsDestination) {
-      route.points = [...route.points, { latitude: destination.latitude, longitude: destination.longitude }];
-    }
 
     return res.json({
       session: {

@@ -327,7 +327,46 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       userId: user.id, deviceId: device._id, sourceEventId: `navigation-arrival:${deviceArrivalSession._id}`
     }), 1);
 
-    const simulatedRouteEnd = { latitude: 43.054, longitude: 17.4332 };
+    const disconnectedRoute = await NavigationSession.create({
+      userId: user.id,
+      personId: person._id,
+      origin: {
+        point: { latitude: 43.05, longitude: 17.4332 },
+        timestamp: new Date(), source: 'device'
+      },
+      destination: {
+        point: { latitude: 43.0535, longitude: 17.4332 },
+        label: 'Odredište bez potvrđenog spoja'
+      },
+      status: 'planned',
+      route: {
+        points: [
+          { latitude: 43.0515, longitude: 17.4332 },
+          { latitude: 43.052, longitude: 17.4332 }
+        ],
+        distanceMeters: 56,
+        durationSeconds: 60,
+        calculatedAt: new Date()
+      }
+    });
+    for (const latitude of [43.05075, 43.05275]) {
+      assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+        location: { latitude, longitude: 17.4332, source: 'device' }
+      })).status, 200);
+      assert.equal(await Notification.countDocuments({
+        userId: user.id, sourceEventId: `navigation-departure:${disconnectedRoute._id}`
+      }), 0);
+    }
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { latitude: 43.05175, longitude: 17.4332, source: 'device' }
+    })).status, 200);
+    assert.equal(await Notification.countDocuments({
+      userId: user.id, sourceEventId: `navigation-departure:${disconnectedRoute._id}`
+    }), 1);
+    await NavigationSession.deleteOne({ _id: disconnectedRoute._id });
+
+    const simulatedRouteEnd = { latitude: 43.054000034, longitude: 17.4332 };
+    const roundedRouteEnd = { latitude: 43.054, longitude: 17.4332 };
     const simulatedDeviceDestination = { latitude: 43.054100034, longitude: 17.4332 };
     const roundedDeviceDestination = { latitude: 43.0541, longitude: 17.4332 };
     const simulatedSessionData = {
@@ -368,7 +407,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       userId: user.id, sourceEventId: `navigation-departure:${olderSession._id}`
     }), 0);
     assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
-      location: { ...simulatedRouteEnd, source: 'simulation' }
+      location: { ...roundedDeviceDestination, source: 'simulation' }
     })).status, 200);
     assert.equal((await NavigationSession.findById(simulatedDeviceSession._id)).status, 'planned');
     assert.equal(await Notification.countDocuments({
@@ -378,16 +417,17 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       userId: user.id, sourceEventId: `navigation-arrival:${simulatedDeviceSession._id}`
     }), 0);
     assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
-      location: { latitude: 43.0541001, longitude: 17.4332, source: 'simulation' }
+      location: { latitude: 43.0540001, longitude: 17.4332, source: 'simulation' }
     })).status, 200);
     assert.equal((await NavigationSession.findById(simulatedDeviceSession._id)).status, 'planned');
     const simulatedDeviceArrivalEvent = nextEvent(caregiver, 'alert:new');
     assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
-      location: { ...roundedDeviceDestination, source: 'simulation' }
+      location: { ...roundedRouteEnd, source: 'simulation' }
     })).status, 200);
     const simulationArrival = await simulatedDeviceArrivalEvent;
     assert.equal(simulationArrival.notification.type, 'navigation_arrival');
-    assert.match(simulationArrival.notification.title, /^SIMULACIJA:/);
+    assert.equal(simulationArrival.notification.title, 'SIMULACIJA: Uređaj je stigao do kraja izračunate rute');
+    assert.match(simulationArrival.notification.message, /Kraj rute ne potvrđuje dolazak do adrese/);
     assert.equal((await NavigationSession.findById(simulatedDeviceSession._id)).status, 'finished');
     assert.equal((await NavigationSession.findById(olderSession._id)).status, 'planned');
     assert.equal(await Notification.countDocuments({
@@ -395,7 +435,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     }), 1);
     await NavigationSession.deleteOne({ _id: olderSession._id });
     assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
-      location: { ...roundedDeviceDestination, source: 'simulation' }
+      location: { ...roundedRouteEnd, source: 'simulation' }
     })).status, 200);
     assert.equal(await Notification.countDocuments({
       userId: user.id, sourceEventId: `navigation-arrival:${simulatedDeviceSession._id}`

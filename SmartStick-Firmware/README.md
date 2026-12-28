@@ -41,11 +41,11 @@ GPIO vrijednosti u `include/pins.h` su `-1`, što znači da pinovi nisu odabrani
 
 ## Faza 4 – GPS simulacija i telemetrija
 
-`GPSManager` upravlja izvorom lokacije. Nakon uspješne provjere backenda `GPSSimulator` čeka aktivnu pješačku rutu i slijedi njezine točke, uključujući skretanja, ciljnom brzinom 15 m/s. Bez aktivne rute ostaje na autobusnom kolodvoru u Pločama ili posljednjoj simuliranoj lokaciji; nakon dolaska ostaje na odredištu. Dok miruje, lokaciju ponavlja svakih 30 sekundi. Simulirana točnost je 5 metara; uređaj ne koristi fizički GPS prijamnik. Kvaliteta trase ovisi o dostupnoj karti i navigacijskom servisu.
+`GPSManager` upravlja izvorom lokacije. Nakon uspješne provjere backenda `GPSSimulator` čeka aktivnu pješačku rutu i slijedi njezine točke, uključujući skretanja, ciljnom brzinom 15 m/s. Bez aktivne rute ostaje na autobusnom kolodvoru u Pločama ili posljednjoj simuliranoj lokaciji; nakon završetka ostaje na zadnjoj točki rute, koja ne mora biti adresa. Dok miruje, lokaciju ponavlja svakih 30 sekundi. Simulirana točnost je 5 metara; uređaj ne koristi fizički GPS prijamnik. Kvaliteta trase ovisi o dostupnoj karti i navigacijskom servisu; pojednostavljenje geometrije za uređaj može skratiti zavoje.
 
-Svaka točka šalje se na `POST /api/device/telemetry` s `location.source: "simulation"`. Backend sprema takve zapise s `simulationKind: "firmware_gps"` i objavljuje ih kao simulirane lokacije. Na početku i na kraju aktivne rute šalje obavijesti označene kao simulacija, a sesiju završava tek na odredišnoj koordinati. Ako se kraj rute navigacijskog servisa razlikuje od odabrane adrese, posljednji spoj do adrese je ravna crta, a ne provjerena pješačka trasa.
+Svaka točka šalje se na `POST /api/device/telemetry` s `location.source: "simulation"`. Backend sprema takve zapise s `simulationKind: "firmware_gps"` i objavljuje ih kao simulirane lokacije. Na početku i na kraju aktivne rute šalje obavijesti označene kao simulacija, a sesiju završava na zadnjoj točki izračunate rute. Kraj rute može se razlikovati od odabrane adrese; ravni spoj do adrese ne dodaje se i dolazak do samog ulaza nije potvrđen.
 
-Host GPS test provjerava praćenje skretanja, promjenu rute, zaustavljanje na odredištu, brzinu i odbijanje nevaljanih konfiguracija. Pokrenuti iz direktorija `SmartStick-Firmware/`:
+Host GPS test provjerava praćenje skretanja, promjenu rute, zaustavljanje na zadnjoj točki rute, brzinu i odbijanje nevaljanih konfiguracija. Pokrenuti iz direktorija `SmartStick-Firmware/`:
 
 ```sh
 c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
@@ -59,7 +59,7 @@ Za integracijsku provjeru backend telemetrije postaviti `TEST_MONGODB_URI` na za
 
 ## Faza 5 – navigacijska ruta s backendom
 
-Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u MongoDB-u. Uređaj ovlašten svojim tokenom može dohvatiti najnoviju neisteklu planiranu rutu za dodijeljenu osobu putem `GET /api/device/navigation/active`; odgovor sadrži identifikator sesije, polazište, odredište i provjerenu geometriju rute, a `session: null` znači da trenutačno nema aktivne rute. Geometrija se ne zapisuje u trajnu pohranu ESP32; tijekom Faze 6 uređaj drži ograničenu kopiju samo u RAM-u, dok backend ostaje izvor trajno pohranjene sesije i rute.
+Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u MongoDB-u. Uređaj ovlašten svojim tokenom može dohvatiti najnoviju neisteklu planiranu rutu za dodijeljenu osobu putem `GET /api/device/navigation/active`; odgovor sadrži identifikator sesije, polazište, odredište i strukturno provjerenu geometriju rute, a `session: null` znači da trenutačno nema aktivne rute. Backend ne dodaje ravni spoj do adrese. Geometrija se ne zapisuje u trajnu pohranu ESP32; tijekom Faze 6 uređaj drži ograničenu kopiju samo u RAM-u, dok backend ostaje izvor trajno pohranjene sesije i rute.
 
 ## Faza 6 – navigacija i odstupanje
 
