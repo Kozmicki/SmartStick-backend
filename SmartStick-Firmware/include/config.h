@@ -43,6 +43,10 @@
 #define SMARTSTICK_VIBRATION_SIMULATION 1
 #endif
 
+#ifndef SMARTSTICK_MICROPHONE_SIMULATION
+#define SMARTSTICK_MICROPHONE_SIMULATION 1
+#endif
+
 namespace smartstick {
 namespace config {
 
@@ -70,6 +74,9 @@ constexpr unsigned long kVibrationPulseOnMs = 250UL;
 constexpr uint8_t kVibrationPwmFrequencyHz = 200;
 constexpr uint8_t kVibrationPwmResolutionBits = 8;
 constexpr uint8_t kVibrationActiveDuty = 180;
+constexpr bool kMicrophoneSimulationEnabled = SMARTSTICK_MICROPHONE_SIMULATION != 0;
+constexpr uint32_t kVoiceCommandTimeoutMs = 125000UL;
+constexpr uint32_t kMicrophoneTaskStackBytes = 16384UL;
 constexpr char kPrimaryWifiSsid[] = SMARTSTICK_WIFI_PRIMARY_SSID;
 constexpr char kPrimaryWifiPassword[] = SMARTSTICK_WIFI_PRIMARY_PASSWORD;
 constexpr char kHotspotWifiSsid[] = SMARTSTICK_WIFI_HOTSPOT_SSID;

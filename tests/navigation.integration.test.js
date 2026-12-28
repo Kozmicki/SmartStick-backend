@@ -12,8 +12,27 @@ const Device = require('../src/models/device');
 const UserPersonAccess = require('../src/models/user-person-access');
 const Consent = require('../src/models/consent');
 const Location = require('../src/models/location');
+const Notification = require('../src/models/notification');
 const { NavigationSession, RETENTION_MS } = require('../src/models/navigation-session');
 const { validRoute, simplifyRouteForDevice } = require('../src/services/navigation-providers');
+
+function makeVoiceWav() {
+  const dataLength = 3200;
+  const audio = Buffer.alloc(44 + dataLength);
+  audio.write('RIFF', 0);
+  audio.writeUInt32LE(audio.length - 8, 4);
+  audio.write('WAVEfmt ', 8);
+  audio.writeUInt32LE(16, 16);
+  audio.writeUInt16LE(1, 20);
+  audio.writeUInt16LE(1, 22);
+  audio.writeUInt32LE(16000, 24);
+  audio.writeUInt32LE(32000, 28);
+  audio.writeUInt16LE(2, 32);
+  audio.writeUInt16LE(16, 34);
+  audio.write('data', 36);
+  audio.writeUInt32LE(dataLength, 40);
+  return audio;
+}
 
 function encodeShape(points) {
   let previous = [0, 0];
@@ -88,18 +107,33 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
   let connected = false;
   let providerMode = 'valid';
   let routeBody;
+  let voiceTranscript = 'Odvedi me do Dvorane';
+  let receivedVoiceAudio;
   try {
     await mongoose.connect(process.env.TEST_MONGODB_URI, { dbName: databaseName, serverSelectionTimeoutMS: 5000 });
     connected = true;
     await Promise.all([User, Session, Device, UserPersonAccess, Consent, Location, NavigationSession].map((model) => model.createIndexes()));
     await createInitialAdmin({ name: 'Ana', surname: 'Ivić', email: 'admin@example.com', password: 'sigurnalozinka123' });
-    server = createApp().listen(0, '127.0.0.1');
+    server = createApp({
+      whisper: {
+        enabled: true,
+        async transcribe(audio) {
+          receivedVoiceAudio = Buffer.from(audio);
+          return voiceTranscript;
+        }
+      }
+    }).listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     const request = (path, method = 'GET', token, body) => fetch(`${base}${path}`, {
       method,
       headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    });
+    const requestVoice = (token, audio = makeVoiceWav()) => fetch(`${base}/api/device/voice-command`, {
+      method: 'POST',
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'audio/wav' },
+      body: audio
     });
     const login = async (email, password) => {
       const response = await request('/api/auth/login', 'POST', null, { email, password });
@@ -114,8 +148,10 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     };
     const user = await createUser('nav@example.com');
     const other = await createUser('other@example.com');
+    const limitedReader = await createUser('limited-nav@example.com');
     const userToken = await login('nav@example.com', 'drugalozinka123');
     const otherToken = await login('other@example.com', 'drugalozinka123');
+    const limitedReaderToken = await login('limited-nav@example.com', 'drugalozinka123');
     const person = await Person.create({ name: 'Marko', surname: 'Marić' });
     const deviceToken = randomBytes(32).toString('base64url');
     const device = await Device.create({
@@ -134,6 +170,7 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
       assert.equal(response.status, 201);
       return (await response.json()).record._id;
     };
+    await createGrant(limitedReader.id, ['person:read', 'location:read']);
     let grantId = await createGrant(user.id, ['person:read', 'location:read']);
     assert.equal((await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).status, 404);
     assert.deepEqual(await (await request(`/api/navigation/sessions/active?personId=${personId}`, 'GET', userToken)).json(), { session: null });
@@ -143,8 +180,12 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.equal((await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).status, 200);
     assert.equal((await request('/api/navigation/sessions', 'POST', userToken, { personId, destination })).status, 404);
     assert.equal((await request(`/api/access/${grantId}`, 'DELETE', adminToken)).status, 200);
-    grantId = await createGrant(user.id, ['person:read', 'location:read', 'navigation:read', 'navigation:write']);
-    await createGrant(other.id, ['person:read', 'location:read', 'navigation:read', 'navigation:write']);
+    grantId = await createGrant(user.id, [
+      'person:read', 'location:read', 'navigation:read', 'navigation:write', 'notification:read'
+    ]);
+    await createGrant(other.id, [
+      'person:read', 'location:read', 'navigation:read', 'navigation:write', 'notification:read'
+    ]);
 
     const services = await (await request('/api/navigation/services', 'GET', userToken)).json();
     assert.deepEqual(services, { nominatimConfigured: false, valhallaConfigured: false });
@@ -179,7 +220,14 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
         return res.end();
       }
       res.setHeader('content-type', 'application/json');
-      if (req.url.startsWith('/search?')) return res.end(JSON.stringify([{ lat: '43.056', lon: '17.431', display_name: 'Dvorana, Ploče' }]));
+      if (req.url.startsWith('/search?')) {
+        return res.end(JSON.stringify(providerMode === 'ambiguous'
+          ? [
+            { lat: '43.056', lon: '17.431', display_name: 'Dvorana, Ploče' },
+            { lat: '43.057', lon: '17.432', display_name: 'Druga dvorana, Ploče' }
+          ]
+          : [{ lat: '43.056', lon: '17.431', display_name: 'Dvorana, Ploče' }]));
+      }
       let raw = '';
       for await (const chunk of req) raw += chunk;
       routeBody = JSON.parse(raw);
@@ -263,11 +311,86 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.equal((await request(`/api/access/${grantId}`, 'DELETE', adminToken)).status, 200);
     assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'GET', userToken)).status, 404);
     assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'DELETE', userToken)).status, 404);
-    await createGrant(user.id, ['person:read', 'location:read', 'navigation:read', 'navigation:write']);
+    await createGrant(user.id, [
+      'person:read', 'location:read', 'navigation:read', 'navigation:write', 'notification:read'
+    ]);
     await NavigationSession.updateOne({ _id: session._id }, { expiresAt: new Date(Date.now() - 1000) });
     assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'GET', userToken)).status, 404);
     const expiredList = await (await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).json();
     assert.equal(expiredList.sessions.length, 0);
+
+    assert.equal((await requestVoice(null)).status, 401);
+    providerMode = 'ambiguous';
+    const ambiguousVoice = await requestVoice(deviceToken);
+    assert.equal(ambiguousVoice.status, 409);
+    assert.equal((await ambiguousVoice.json()).code, 'DESTINATION_AMBIGUOUS');
+    assert.equal(await NavigationSession.countDocuments({ deviceId: device._id }), 0);
+
+    voiceTranscript = 'Sutra će padati kiša.';
+    const unrecognizedVoice = await requestVoice(deviceToken);
+    assert.equal(unrecognizedVoice.status, 422);
+    assert.equal((await unrecognizedVoice.json()).code, 'DESTINATION_COMMAND_NOT_RECOGNIZED');
+    assert.equal(await NavigationSession.countDocuments({ deviceId: device._id }), 0);
+
+    voiceTranscript = 'Odvedi me do Dvorane';
+    providerMode = 'valid';
+    const createdByVoice = await requestVoice(deviceToken);
+    assert.equal(createdByVoice.status, 201);
+    const voiceResult = await createdByVoice.json();
+    assert.equal(voiceResult.transcript, voiceTranscript);
+    assert.equal(voiceResult.destinationQuery, 'Dvorane');
+    assert.equal(receivedVoiceAudio.length, 3244);
+    const voiceSession = await NavigationSession.findById(voiceResult.session.id);
+    assert.equal(String(voiceSession.deviceId), String(device._id));
+    assert.equal(voiceSession.userId, undefined);
+    assert.equal(voiceSession.status, 'planned');
+
+    for (const token of [userToken, otherToken]) {
+      const visibleSessions = await (await request(
+        `/api/navigation/sessions?personId=${personId}`, 'GET', token
+      )).json();
+      assert.ok(visibleSessions.sessions.some((item) => String(item._id) === String(voiceSession._id)));
+      assert.equal((await request(
+        `/api/navigation/sessions/${voiceSession._id}`, 'GET', token
+      )).status, 200);
+    }
+    assert.equal((await request(
+      `/api/navigation/sessions?personId=${personId}`, 'GET', limitedReaderToken
+    )).status, 404);
+    assert.deepEqual(await (await request(
+      `/api/navigation/sessions/active?personId=${personId}`, 'GET', limitedReaderToken
+    )).json(), { session: null });
+    assert.equal((await request(
+      `/api/navigation/sessions/${voiceSession._id}`, 'GET', limitedReaderToken
+    )).status, 404);
+
+    const activeVoiceRoute = await (await request(
+      '/api/device/navigation/active', 'GET', deviceToken
+    )).json();
+    assert.equal(activeVoiceRoute.session.id, String(voiceSession._id));
+
+    const arrivalResponse = await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: {
+        latitude: 43.056,
+        longitude: 17.431,
+        accuracy: 5,
+        speed: 0,
+        heading: 0,
+        source: 'device'
+      }
+    });
+    assert.equal(arrivalResponse.status, 200);
+    assert.equal((await NavigationSession.findById(voiceSession._id)).status, 'finished');
+    const voiceArrivalNotifications = await Notification.find({
+      personId,
+      sourceEventId: `navigation-arrival:${voiceSession._id}`
+    });
+    assert.equal(voiceArrivalNotifications.length, 2);
+    assert.deepEqual(
+      new Set(voiceArrivalNotifications.map((item) => String(item.userId))),
+      new Set([String(user.id), String(other.id)])
+    );
+
     const indexes = await NavigationSession.collection.indexes();
     assert.ok(indexes.some((index) => index.key.expiresAt === 1 && index.expireAfterSeconds === 0));
   } finally {

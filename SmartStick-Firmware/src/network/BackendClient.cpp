@@ -16,8 +16,11 @@ namespace {
 
 const char kDeviceStatusPath[] = "/api/device/status";
 const char kDeviceActiveRoutePath[] = "/api/device/navigation/active";
+const char kDeviceVoiceCommandPath[] = "/api/device/voice-command";
 const size_t kDeviceTokenLength = 43;
 const size_t kMaximumNavigationResponseBytes = 65536;
+const size_t kMaximumVoiceResponseBytes = 8192;
+const size_t kMaximumVoiceAudioBytes = 160044;
 smartstick::navigation::RoutePoint routePointBuffer[
     smartstick::navigation::RouteManager::kMaxRoutePoints];
 
@@ -36,7 +39,8 @@ bool isValidDeviceToken(const char* token) {
   return true;
 }
 
-bool beginDeviceRequest(HTTPClient& http, WiFiClient& client, const char* path) {
+bool beginDeviceRequest(HTTPClient& http, WiFiClient& client, const char* path,
+                        unsigned long timeoutMs = smartstick::config::kBackendTimeoutMs) {
   char url[96];
   const int urlLength = snprintf(
       url, sizeof(url), "http://%s:%u%s",
@@ -53,7 +57,7 @@ bool beginDeviceRequest(HTTPClient& http, WiFiClient& client, const char* path) 
     return false;
   }
 
-  http.setTimeout(smartstick::config::kBackendTimeoutMs);
+  http.setTimeout(timeoutMs);
   http.setConnectTimeout(smartstick::config::kBackendTimeoutMs);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if (!http.begin(client, url)) {
@@ -345,6 +349,77 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
   }
   logging::warning(errorMessage);
   return false;
+}
+
+bool BackendClient::sendVoiceCommand(const uint8_t* audio, size_t audioLength) {
+  if (!configured_ || !networkManager_.isConnected()) {
+    logging::warning("Glasovna naredba nije poslana jer poslužitelj nije dostupan.");
+    return false;
+  }
+  if (audio == nullptr || audioLength < 44 || audioLength > kMaximumVoiceAudioBytes) {
+    logging::error("Zvučni zapis mikrofona nije valjan ili je prevelik.");
+    return false;
+  }
+
+  WiFiClient client;
+  HTTPClient http;
+  if (!beginDeviceRequest(http, client, kDeviceVoiceCommandPath,
+                          config::kVoiceCommandTimeoutMs)) {
+    logging::error("Nije moguće pokrenuti slanje glasovne naredbe.");
+    return false;
+  }
+  http.addHeader("Content-Type", "audio/wav");
+  const int responseCode = http.POST(
+      const_cast<uint8_t*>(audio), audioLength);
+  if (responseCode != HTTP_CODE_CREATED) {
+    http.end();
+    char errorMessage[112];
+    if (responseCode == 422) {
+      snprintf(errorMessage, sizeof(errorMessage),
+          "Backend nije prepoznao naredbu za odredište; HTTP rezultat: %d.", responseCode);
+    } else if (responseCode == 409) {
+      snprintf(errorMessage, sizeof(errorMessage),
+          "Odredište nije jednoznačno ili lokacija nije svježa; HTTP rezultat: %d.",
+          responseCode);
+    } else if (responseCode == HTTP_CODE_SERVICE_UNAVAILABLE) {
+      snprintf(errorMessage, sizeof(errorMessage),
+          "Prepoznavanje govora nije dostupno; HTTP rezultat: %d.", responseCode);
+    } else {
+      snprintf(errorMessage, sizeof(errorMessage),
+          "Glasovna naredba nije obrađena; HTTP rezultat: %d.", responseCode);
+    }
+    logging::warning(errorMessage);
+    return false;
+  }
+
+  const int responseLength = http.getSize();
+  if (responseLength < 0 ||
+      static_cast<size_t>(responseLength) > kMaximumVoiceResponseBytes) {
+    http.end();
+    logging::error("Odgovor glasovne naredbe nema valjanu ili sigurnu duljinu.");
+    return false;
+  }
+
+  JsonDocument document;
+  const DeserializationError parseError = deserializeJson(document, http.getStream());
+  http.end();
+  if (parseError || !document.is<JsonObjectConst>()) {
+    logging::error("Odgovor glasovne naredbe nije valjan JSON zapis.");
+    return false;
+  }
+
+  const char* transcript = document["transcript"] | "";
+  const char* destinationLabel = document["destination"]["label"] | "";
+  const char* sessionId = document["session"]["id"] | "";
+  const char* sessionStatus = document["session"]["status"] | "";
+  if (transcript[0] == '\0' || destinationLabel[0] == '\0' ||
+      strlen(sessionId) != 24 || strcmp(sessionStatus, "planned") != 0) {
+    logging::error("Odgovoru glasovne naredbe nedostaju valjani podaci rute.");
+    return false;
+  }
+
+  logging::info("Backend je prepoznao glasovnu naredbu i pokrenuo navigacijsku rutu.");
+  return true;
 }
 
 }

@@ -17,6 +17,7 @@ const mapConfig = require('./routes/map-config');
 const navigationRoutes = require('./routes/navigation');
 const sensorRoutes = require('./routes/sensors');
 const { createDeviceTelemetryRouter } = require('./routes/device-telemetry');
+const { createDeviceVoiceRouter } = require('./routes/device-voice');
 
 function createApp({
   getDatabaseState = () => mongoose.connection.readyState,
@@ -51,6 +52,7 @@ function createApp({
   app.use('/api/map', mapConfig);
   app.use('/api/navigation', navigationRoutes);
   app.use('/api/sensors', sensorRoutes);
+  app.use('/api/device', createDeviceVoiceRouter());
   app.use('/api/device', createDeviceTelemetryRouter(realtime));
   app.use('/api/admin', adminApi);
   app.use('/admin', adminPages);

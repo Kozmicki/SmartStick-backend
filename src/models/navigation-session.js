@@ -7,7 +7,16 @@ const pointSchema = new mongoose.Schema({
 }, { _id: false });
 
 const navigationSessionSchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  userId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    required() { return !this.deviceId; }
+  },
+  deviceId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Device',
+    required() { return !this.userId; }
+  },
   personId: { type: mongoose.Schema.Types.ObjectId, ref: 'Person', required: true },
   origin: {
     label: { type: String, trim: true, maxlength: 200 },
@@ -38,6 +47,7 @@ const navigationSessionSchema = new mongoose.Schema({
 
 navigationSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 navigationSessionSchema.index({ userId: 1, personId: 1, createdAt: -1, _id: -1 });
+navigationSessionSchema.index({ deviceId: 1, personId: 1, createdAt: -1, _id: -1 });
 navigationSessionSchema.index({ personId: 1, status: 1, createdAt: -1, _id: -1 });
 
 module.exports = {

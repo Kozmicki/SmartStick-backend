@@ -89,6 +89,9 @@ SmartStick-Firmware/
 │   ├── pins.h
 │   └── secrets.example.h
 ├── src/
+    ├── audio/
+    │   ├── MicrophoneManager.cpp
+    │   └── MicrophoneManager.h
     ├── identity/
     │   ├── DeviceIdentity.cpp
     │   └── DeviceIdentity.h
@@ -123,6 +126,7 @@ SmartStick-Firmware/
 │   └── host/
 │       ├── test_device_identity.cpp
 │       ├── test_gps_simulator.cpp
+│       ├── test_microphone.cpp
 │       ├── test_navigation.cpp
 │       ├── test_private_ipv4.cpp
 │       └── test_vibration.cpp
@@ -218,6 +222,28 @@ c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
   src/motors/VibrationManager.cpp test/host/test_vibration.cpp \
   -o /tmp/smartstick_vibration_test
 /tmp/smartstick_vibration_test
+```
+
+## Faza 8 – mikrofon i glasovne naredbe
+
+`MicrophoneManager` zasad simulira jednokratni mono WAV zapis tišine (PCM, 16 kHz, 16-bit) jer model i ožičenje fizičkog mikrofona nisu potvrđeni. Nakon prve uspješne veze s backendom firmware jednom šalje taj zapis u pozadinskom FreeRTOS zadatku, bez blokiranja navigacijske petlje. Ovo provjerava prijenos i obradu audio formata, ali tišina nije govor i sama ne može pokrenuti rutu.
+
+Ovlašteni uređaj šalje WAV na `POST /api/device/voice-command`. Backend koristi postojeći Whisper.cpp servis; prepoznate naredbe poput „Odvedi me do …”, „Želim ići do …” i „Postavi odredište na …” daju tekst odredišta. Ruta se stvara automatski samo uz točno jedan geokodirani rezultat, valjanu pješačku rutu i lokaciju tog uređaja staru najviše pet minuta. Kod neprepoznate naredbe, više kandidata, nedostupnih servisa ili zastarjele lokacije ruta se ne stvara. Uređajem pokrenute sesije nemaju pojedinačnog vlasnika i vidljive su samo korisnicima koji za osobu imaju ovlast `navigation:read`; obavijesti o polasku i dolasku šalju se samo korisnicima s pripadajućim ovlastima.
+
+Whisper.cpp ostaje isključen po zadanim postavkama. Za stvarno prepoznavanje govora backend mora imati FFmpeg i Whisper.cpp te konfiguriran model (`WHISPER_ENABLED=true`, `WHISPER_MODEL_PATH=...`). Audio i transkript ne spremaju se u bazu; backend koristi privremeni WAV koji briše nakon obrade. HTTP prijenos u sadašnjoj LAN konfiguraciji nije šifriran, zato uređaj povezivati samo na pouzdanu lokalnu mrežu. Fizički mikrofon, stvarni hrvatski govorni uzorak i produkcijski Whisper model nisu testirani.
+
+Host test firmware simulacije pokrenite iz direktorija `SmartStick-Firmware/`, a Node.js testove iz korijena repozitorija:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
+  src/audio/MicrophoneManager.cpp test/host/test_microphone.cpp \
+  -o /tmp/smartstick_microphone_test
+/tmp/smartstick_microphone_test
+```
+
+```sh
+node --test tests/device-voice.test.js tests/whisper.test.js
+TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integration.test.js
 ```
 
 ## Mrežna arhitektura i Bluetooth

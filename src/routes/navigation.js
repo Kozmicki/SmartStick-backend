@@ -29,7 +29,17 @@ function expiry() {
 }
 
 async function ownSession(req) {
-  return NavigationSession.findOne({ _id: req.params.id, userId: req.user._id, expiresAt: { $gt: new Date() } });
+  return NavigationSession.findOne({
+    _id: req.params.id,
+    expiresAt: { $gt: new Date() },
+    $or: [{ userId: req.user._id }, { deviceId: { $exists: true } }]
+  });
+}
+
+function sessionOwnerFilter(user, session) {
+  return session.deviceId
+    ? { deviceId: session.deviceId }
+    : { userId: user._id };
 }
 
 function providerError(error, res) {
@@ -65,7 +75,11 @@ router.get('/sessions', async (req, res) => {
   const page = pageNumber(req.query.page);
   if (!validId(personId) || !page) return res.status(400).json({ poruka: 'Unesite valjan identifikator osobe i broj stranice.' });
   if (!await allowed(req.user, personId)) return unavailable(res);
-  const sessions = await NavigationSession.find({ userId: req.user._id, personId, expiresAt: { $gt: new Date() } })
+  const sessions = await NavigationSession.find({
+    personId,
+    expiresAt: { $gt: new Date() },
+    $or: [{ userId: req.user._id }, { deviceId: { $exists: true } }]
+  })
     .select('-route.points').sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 50).limit(51);
   res.json({ sessions: sessions.slice(0, 50), page, hasMore: sessions.length > 50 });
 });
@@ -81,11 +95,11 @@ router.get('/sessions/active', async (req, res) => {
   if (!personReadable || !locationReadable) return unavailable(res);
   if (!navigationReadable) return res.json({ session: null });
   const session = await NavigationSession.findOne({
-    userId: req.user._id,
     personId,
     status: 'planned',
     expiresAt: { $gt: new Date() },
-    'route.points.0': { $exists: true }
+    'route.points.0': { $exists: true },
+    $or: [{ userId: req.user._id }, { deviceId: { $exists: true } }]
   }).sort({ createdAt: -1, _id: -1 });
   res.json({ session });
 });
@@ -131,7 +145,12 @@ router.post('/sessions/:id/route', async (req, res) => {
     if (!validRoute(route)) return res.status(502).json({ poruka: 'Navigacijski servis vratio je nevaljanu rutu.' });
     if (!await allowed(req.user, session.personId, true)) return unavailable(res);
     const updated = await NavigationSession.findOneAndUpdate(
-      { _id: session._id, userId: req.user._id, status: 'draft', expiresAt: { $gt: new Date() } },
+      {
+        _id: session._id,
+        ...sessionOwnerFilter(req.user, session),
+        status: 'draft',
+        expiresAt: { $gt: new Date() }
+      },
       { route, status: 'planned', expiresAt: expiry() },
       { returnDocument: 'after', runValidators: true }
     );
@@ -148,7 +167,12 @@ router.post('/sessions/:id/finish', async (req, res) => {
   if (!session || !await allowed(req.user, session.personId, true)) return unavailable(res);
   const finishedAt = new Date();
   const updated = await NavigationSession.findOneAndUpdate(
-    { _id: session._id, userId: req.user._id, status: { $in: ['draft', 'planned'] }, expiresAt: { $gt: finishedAt } },
+    {
+      _id: session._id,
+      ...sessionOwnerFilter(req.user, session),
+      status: { $in: ['draft', 'planned'] },
+      expiresAt: { $gt: finishedAt }
+    },
     { status: 'finished', finishedAt, expiresAt: new Date(finishedAt.getTime() + RETENTION_MS) },
     { returnDocument: 'after', runValidators: true }
   );
@@ -160,7 +184,11 @@ router.delete('/sessions/:id', async (req, res) => {
   if (!validId(req.params.id)) return res.status(400).json({ poruka: 'Identifikator sesije nije valjan.' });
   const session = await ownSession(req);
   if (!session || !await allowed(req.user, session.personId, true)) return unavailable(res);
-  const deleted = await NavigationSession.findOneAndDelete({ _id: session._id, userId: req.user._id, expiresAt: { $gt: new Date() } });
+  const deleted = await NavigationSession.findOneAndDelete({
+    _id: session._id,
+    ...sessionOwnerFilter(req.user, session),
+    expiresAt: { $gt: new Date() }
+  });
   if (!deleted) return unavailable(res);
   res.json({ poruka: 'Navigacijska sesija je obrisana.' });
 });

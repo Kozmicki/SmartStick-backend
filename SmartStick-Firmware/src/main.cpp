@@ -1,7 +1,10 @@
 #include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <stdio.h>
 
 #include "config.h"
+#include "audio/MicrophoneManager.h"
 #include "gps/GpsFilter.h"
 #include "gps/GPSManager.h"
 #include "gps/GPSSimulator.h"
@@ -41,16 +44,32 @@ smartstick::motors::MotorOutput& selectedMotorOutput =
         ? static_cast<smartstick::motors::MotorOutput&>(simulatedMotorOutput)
         : static_cast<smartstick::motors::MotorOutput&>(pwmMotorOutput);
 smartstick::motors::VibrationManager vibrationManager(selectedMotorOutput);
+smartstick::audio::MicrophoneManager microphoneManager;
 smartstick::network::NetworkManager networkManager;
 smartstick::network::BackendClient backendClient(networkManager);
 bool identityReady = false;
 bool vibrationReady = false;
+bool microphoneReady = false;
 bool networkConfigured = false;
 bool backendConfigured = false;
 bool backendConnected = false;
 bool gpsSimulationStartAttempted = false;
 bool gpsSimulationStarted = false;
 bool gpsSimulationCompletionLogged = false;
+bool voiceSimulationAttempted = false;
+volatile bool voiceSimulationTaskRunning = false;
+
+void microphoneSimulationTask(void*) {
+  const uint8_t* audio = nullptr;
+  size_t audioLength = 0;
+  if (microphoneManager.capture(audio, audioLength)) {
+    backendClient.sendVoiceCommand(audio, audioLength);
+  } else {
+    smartstick::logging::error("Simulirani zvučni zapis nije moguće izraditi.");
+  }
+  voiceSimulationTaskRunning = false;
+  vTaskDelete(nullptr);
+}
 
 }
 
@@ -61,6 +80,13 @@ void setup() {
   smartstick::logging::info("POKRETANJE SMARTSTICK UREĐAJA");
   smartstick::logging::info("Ciljna pločica: ESP32-WROOM-32");
   smartstick::logging::info("Verzija firmwarea: " SMARTSTICK_FIRMWARE_VERSION);
+  if (smartstick::config::kMicrophoneSimulationEnabled) {
+    microphoneReady = microphoneManager.begin();
+    if (microphoneReady) {
+      smartstick::logging::info(
+          "Simulacija mikrofona je spremna; generira se jednokratni testni WAV tišine.");
+    }
+  }
   smartstick::logging::info("Faza 7: pokretanje vibracijskog izlaza.");
   vibrationReady = vibrationManager.begin();
   if (!vibrationReady) {
@@ -85,7 +111,8 @@ void setup() {
   networkConfigured = networkManager.begin();
   backendConfigured = backendClient.begin();
   smartstick::logging::info("Navigacija: upravitelj rute, GPS filtar i detektor odstupanja su spremni.");
-  smartstick::logging::info("Mikrofon nije aktivan; fizički vibro motori nisu spojeni.");
+  smartstick::logging::info(
+      "Fizički mikrofon nije spojen; glasovni ulaz koristi simulaciju.");
 }
 
 void loop() {
@@ -106,7 +133,8 @@ void loop() {
     backendConnected = false;
   }
 
-  if (identityReady && backendConfigured && networkManager.isConnected() &&
+  if (!voiceSimulationTaskRunning && identityReady && backendConfigured &&
+      networkManager.isConnected() &&
       (!backendCheckAttempted ||
        now - lastBackendCheckAt >= smartstick::config::kBackendCheckIntervalMs)) {
     lastBackendCheckAt = now;
@@ -114,7 +142,7 @@ void loop() {
     backendConnected = backendClient.checkConnection();
   }
 
-  if (backendConnected &&
+  if (!voiceSimulationTaskRunning && backendConnected &&
       (!routeFetchAttempted ||
        now - lastRouteFetchAt >= smartstick::config::kNavigationRouteCheckIntervalMs)) {
     routeFetchAttempted = true;
@@ -171,18 +199,20 @@ void loop() {
         lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
       }
 
-      if (backendClient.sendLocation(fix)) {
-        char locationLine[128];
-        snprintf(locationLine, sizeof(locationLine),
-            "SIMULACIJA GPS: %.7f, %.7f; brzina %.1f m/s.",
-            fix.latitude, fix.longitude, fix.speedMetersPerSecond);
-        smartstick::logging::info(locationLine);
-        if (gpsManager.isFinished() && !gpsSimulationCompletionLogged) {
-          gpsSimulationCompletionLogged = true;
-          smartstick::logging::info("GPS simulacija je stigla do završne koordinate.");
+      if (!voiceSimulationTaskRunning) {
+        if (backendClient.sendLocation(fix)) {
+          char locationLine[128];
+          snprintf(locationLine, sizeof(locationLine),
+              "SIMULACIJA GPS: %.7f, %.7f; brzina %.1f m/s.",
+              fix.latitude, fix.longitude, fix.speedMetersPerSecond);
+          smartstick::logging::info(locationLine);
+          if (gpsManager.isFinished() && !gpsSimulationCompletionLogged) {
+            gpsSimulationCompletionLogged = true;
+            smartstick::logging::info("GPS simulacija je stigla do završne koordinate.");
+          }
+        } else {
+          backendConnected = false;
         }
-      } else {
-        backendConnected = false;
       }
     }
   }
@@ -220,6 +250,23 @@ void loop() {
       vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
                               false, static_cast<uint32_t>(now));
       vibrationReady = false;
+    }
+  }
+
+  if (backendConnected && microphoneReady && !voiceSimulationAttempted) {
+    voiceSimulationAttempted = true;
+    voiceSimulationTaskRunning = true;
+    const BaseType_t taskCreated = xTaskCreatePinnedToCore(
+        microphoneSimulationTask,
+        "smartstick_voice_sim",
+        smartstick::config::kMicrophoneTaskStackBytes,
+        nullptr,
+        1,
+        nullptr,
+        0);
+    if (taskCreated != pdPASS) {
+      voiceSimulationTaskRunning = false;
+      smartstick::logging::error("Nije moguće pokrenuti simulaciju glasovne naredbe.");
     }
   }
 

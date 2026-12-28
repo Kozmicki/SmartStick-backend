@@ -3,12 +3,10 @@ const Device = require('../models/device');
 const Location = require('../models/location');
 const Notification = require('../models/notification');
 const SensorReading = require('../models/sensor-reading');
-const User = require('../models/user');
-const UserPersonAccess = require('../models/user-person-access');
-const Consent = require('../models/consent');
 const { NavigationSession } = require('../models/navigation-session');
 const { validPoint, validRoute, simplifyRouteForDevice } = require('../services/navigation-providers');
 const { checkNavigationArrivals, checkNavigationDepartures } = require('../services/navigation-arrivals');
+const { permittedAlertRecipients } = require('../services/notification-recipients');
 const { requireDeviceAuth } = require('../middleware/device-auth');
 
 const allowedFields = new Set(['location', 'batteryLevel', 'sensors', 'alerts']);
@@ -60,19 +58,6 @@ function validAlerts(alerts) {
     ids.add(alert.eventId);
     return true;
   });
-}
-
-async function permittedAlertRecipients(personId) {
-  const authorizedIds = await Promise.all(['person:read', 'notification:read'].map(async (permission) => {
-    const query = { personId, isActive: true, permissions: permission };
-    const [accessIds, consentIds] = await Promise.all([
-      UserPersonAccess.distinct('userId', query),
-      Consent.distinct('userId', query)
-    ]);
-    return new Set([...accessIds, ...consentIds].map(String));
-  }));
-  const userIds = [...authorizedIds[0]].filter((id) => authorizedIds[1].has(id));
-  return User.find({ _id: { $in: userIds }, role: 'user', isActive: true }).select('_id');
 }
 
 async function recordDeviceHeartbeat(device, updates = {}) {
