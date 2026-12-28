@@ -14,7 +14,8 @@ const allowedFields = new Set(['location', 'batteryLevel', 'sensors', 'alerts'])
 
 function validLocation(location) {
   if (!location || typeof location !== 'object' || Array.isArray(location) ||
-      Object.keys(location).some((key) => !['latitude', 'longitude', 'accuracy', 'speed', 'heading', 'timestamp'].includes(key)) ||
+      Object.keys(location).some((key) => !['latitude', 'longitude', 'accuracy', 'speed', 'heading', 'timestamp', 'source'].includes(key)) ||
+      (location.source !== undefined && !['device', 'simulation'].includes(location.source)) ||
       !validPoint(location)) return false;
   for (const key of ['accuracy', 'speed']) {
     if (location[key] !== undefined && (typeof location[key] !== 'number' || !Number.isFinite(location[key]) || location[key] < 0 || location[key] > 100000)) return false;
@@ -25,6 +26,14 @@ function validLocation(location) {
     if (typeof location.timestamp !== 'string' || Number.isNaN(timestamp.getTime()) || timestamp.getTime() > Date.now() + 60_000) return false;
   }
   return true;
+}
+
+function locationSourceFields(location) {
+  const source = location.source ?? 'device';
+  return {
+    source,
+    ...(source === 'simulation' ? { simulationKind: 'firmware_gps' } : {})
+  };
 }
 
 function validSensors(sensors) {
@@ -127,12 +136,13 @@ function createDeviceTelemetryRouter(realtime) {
     if (!updatedDevice) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
 
     if (body.location) {
+      const sourceFields = locationSourceFields(body.location);
       const location = await Location.create({
         ...body.location,
         deviceId: device._id,
         personId: device.assignedPersonId,
         timestamp: body.location.timestamp ? new Date(body.location.timestamp) : receivedAt,
-        source: 'device'
+        ...sourceFields
       });
       await realtime?.publishLocation(device.assignedPersonId, {
         latitude: location.latitude,
@@ -143,8 +153,10 @@ function createDeviceTelemetryRouter(realtime) {
         timestamp: location.timestamp,
         source: location.source
       });
-      await checkNavigationDepartures(location, realtime);
-      await checkNavigationArrivals(location, realtime);
+      if (sourceFields.source === 'device') {
+        await checkNavigationDepartures(location, realtime);
+        await checkNavigationArrivals(location, realtime);
+      }
     }
 
     if (body.sensors) {
@@ -207,4 +219,10 @@ function createDeviceTelemetryRouter(realtime) {
   return router;
 }
 
-module.exports = { createDeviceTelemetryRouter, validLocation, validSensors, validAlerts };
+module.exports = {
+  createDeviceTelemetryRouter,
+  locationSourceFields,
+  validLocation,
+  validSensors,
+  validAlerts
+};

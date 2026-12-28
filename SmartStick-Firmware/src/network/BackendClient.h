@@ -1,6 +1,7 @@
 #ifndef SMARTSTICK_BACKEND_CLIENT_H
 #define SMARTSTICK_BACKEND_CLIENT_H
 
+#include "gps/GpsFix.h"
 #include "network/NetworkManager.h"
 
 namespace smartstick {
@@ -12,6 +13,7 @@ class BackendClient {
 
   bool begin();
   bool checkConnection();
+  bool sendLocation(const gps::GpsFix& fix);
 
  private:
   const NetworkManager& networkManager_;

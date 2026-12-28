@@ -243,6 +243,30 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
         calculatedAt: new Date()
       }
     });
+    const simulatedDeviceLocationEvent = nextEvent(caregiver, 'location:update');
+    const unexpectedSimulationAlert = nextEvent(caregiver, 'alert:new', 200);
+    const simulatedDeviceLocation = await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { ...deviceArrivalDestination, source: 'simulation' }
+    });
+    assert.equal(simulatedDeviceLocation.status, 200);
+    const simulationUpdate = await simulatedDeviceLocationEvent;
+    assert.equal(simulationUpdate.location.source, 'simulation');
+    const storedDeviceSimulation = await Location.findOne({
+      deviceId: device._id,
+      source: 'simulation',
+      latitude: deviceArrivalDestination.latitude,
+      longitude: deviceArrivalDestination.longitude
+    });
+    assert.equal(storedDeviceSimulation.simulationKind, 'firmware_gps');
+    assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'planned');
+    assert.equal(await Notification.countDocuments({
+      userId: user.id, type: { $in: ['navigation_arrival', 'navigation_departure'] }
+    }), 0);
+    await assert.rejects(unexpectedSimulationAlert, /Isteklo je čekanje događaja alert:new/);
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { ...deviceArrivalDestination, source: 'not-a-source' }
+    })).status, 400);
+
     const outsideArrivalRadius = await request('/api/device/telemetry', 'POST', deviceToken, { location: payload.location });
     assert.equal(outsideArrivalRadius.status, 200);
     assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'planned');
@@ -292,7 +316,11 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       }
     }, realtime);
     assert.deepEqual(changePipeline, [{
-      $match: { operationType: 'insert', 'fullDocument.source': 'simulation' }
+      $match: {
+        operationType: 'insert',
+        'fullDocument.source': 'simulation',
+        'fullDocument.simulationKind': { $ne: 'firmware_gps' }
+      }
     }]);
     const simulatedDestination = { latitude: 43.054, longitude: 17.432 };
     const simulatedArrivalSession = await NavigationSession.create({

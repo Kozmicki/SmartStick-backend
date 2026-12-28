@@ -34,6 +34,23 @@ Ova razvojna veza koristi HTTP na privatnoj LAN adresi, pa Bearer token nije ši
 
 GPIO vrijednosti u `include/pins.h` su `-1`, što znači da pinovi nisu odabrani. Ne spajati periferiju dok se ne potvrde moduli, ožičenje i ograničenja pločice.
 
+## Faza 4 – GPS simulacija i telemetrija
+
+`GPSManager` upravlja izvorom lokacije, a `GPSSimulator` generira sintetičke točke duž ravne geodetske linije od autobusnog kolodvora u Pločama do ranije korištene demo koordinate u Ulici Vladimira Nazora 43. Simulacija počinje tek nakon uspješne provjere uređaja na backendu, šalje početnu točku odmah te zatim napreduje 15 metara svake sekunde. Točnost simulacije je 5 metara. Ovo nije cestovna navigacijska ruta i ne koristi fizički GPS prijamnik.
+
+Svaka točka šalje se na `POST /api/device/telemetry` s `location.source: "simulation"`. Backend sprema takve zapise s `simulationKind: "firmware_gps"` i objavljuje ih kao simulirane lokacije, ali ne pokreće navigacijske obavijesti o polasku ili dolasku. Time su sintetičke koordinate odvojene od stvarne lokacije uređaja i od aplikacijskih simulacija.
+
+Host GPS test provjerava početnu i završnu koordinatu, razmak između koraka, brzinu, oznaku izvora, vremenski interval i odbijanje nevaljanih konfiguracija. Pokrenuti iz direktorija `SmartStick-Firmware/`:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
+  src/gps/GPSSimulator.cpp test/host/test_gps_simulator.cpp \
+  -o /tmp/smartstick_gps_simulator_test
+/tmp/smartstick_gps_simulator_test
+```
+
+Za integracijsku provjeru backend telemetrije postaviti `TEST_MONGODB_URI` na zasebnu lokalnu MongoDB instancu i pokrenuti `node --test tests/realtime.integration.test.js` iz korijena repozitorija. Bez te varijable integracijski test se preskače; zasebni `node --test tests/device-telemetry.test.js` provjerava validaciju i označavanje izvora bez baze podataka. Fizički GPS prijamnik, prijenos firmwarea na pločicu i stvarni uređajski test telemetrije nisu obuhvaćeni ovom fazom.
+
 ## Struktura
 
 Struktura trenutačne verzije:
@@ -44,6 +61,8 @@ SmartStick-Firmware/
 ├── platformio.ini
 ├── README.md
 ├── include/
+│   ├── gps/
+│   │   └── GpsFix.h
 │   ├── network/
 │   │   └── PrivateIpv4.h
 │   ├── config.h
@@ -53,6 +72,11 @@ SmartStick-Firmware/
     ├── identity/
     │   ├── DeviceIdentity.cpp
     │   └── DeviceIdentity.h
+    ├── gps/
+    │   ├── GPSManager.cpp
+    │   ├── GPSManager.h
+    │   ├── GPSSimulator.cpp
+    │   └── GPSSimulator.h
     ├── network/
     │   ├── BackendClient.cpp
     │   ├── BackendClient.h
@@ -116,6 +140,8 @@ pio device monitor -b 115200
 ```
 
 `pio run -e esp32dev` provjerava kompajliranje firmwarea. Prijenos na pločicu nije potreban za izgradnju i treba ga pokušati samo kada je ESP32-WROOM-32 fizički spojen te je odabran ispravan serijski priključak.
+
+Host test GPS simulacije nalazi se u `test/host/test_gps_simulator.cpp`; njegova naredba nalazi se u odjeljku Faza 4.
 
 Host testovi pokreću se iz direktorija `SmartStick-Firmware/`. Test identiteta:
 

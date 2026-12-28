@@ -9,6 +9,7 @@ const locationSchema = new mongoose.Schema({
   speed: { type: Number, min: 0 },
   heading: { type: Number, min: 0, max: 360 },
   source: { type: String, enum: ['device', 'simulation'] },
+  simulationKind: { type: String, enum: ['firmware_gps'] },
   timestamp: { type: Date, required: true }
 });
 

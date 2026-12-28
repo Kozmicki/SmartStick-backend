@@ -4,13 +4,15 @@ function watchSimulatedLocations(Location, realtime, logger = console) {
   const stream = Location.watch([{
     $match: {
       operationType: 'insert',
-      'fullDocument.source': 'simulation'
+      'fullDocument.source': 'simulation',
+      'fullDocument.simulationKind': { $ne: 'firmware_gps' }
     }
   }]);
 
   stream.on('change', (change) => {
     const location = change.fullDocument;
-    if (change.operationType !== 'insert' || location?.source !== 'simulation' || !location.personId) return;
+    if (change.operationType !== 'insert' || location?.source !== 'simulation' ||
+        location.simulationKind === 'firmware_gps' || !location.personId) return;
     const { latitude, longitude, accuracy, speed, heading, timestamp, source } = location;
     realtime.publishLocation(location.personId, { latitude, longitude, accuracy, speed, heading, timestamp, source })
       .catch(() => logger.error(JSON.stringify({ razina: 'pogreška', događaj: 'simulirana_lokacija_nije_objavljena' })));

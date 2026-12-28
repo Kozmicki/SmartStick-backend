@@ -2,6 +2,8 @@
 #include <stdio.h>
 
 #include "config.h"
+#include "gps/GPSManager.h"
+#include "gps/GPSSimulator.h"
 #include "identity/DeviceIdentity.h"
 #include "network/BackendClient.h"
 #include "network/NetworkManager.h"
@@ -10,12 +12,24 @@
 namespace {
 
 smartstick::identity::DeviceIdentity deviceIdentity;
+smartstick::gps::GPSSimulator gpsSimulator(
+    smartstick::config::kGpsSimulationStartLatitude,
+    smartstick::config::kGpsSimulationStartLongitude,
+    smartstick::config::kGpsSimulationEndLatitude,
+    smartstick::config::kGpsSimulationEndLongitude,
+    smartstick::config::kGpsSimulationStepMeters,
+    smartstick::config::kGpsSimulationIntervalMs,
+    smartstick::config::kGpsSimulationAccuracyMeters);
+smartstick::gps::GPSManager gpsManager(gpsSimulator);
 smartstick::network::NetworkManager networkManager;
 smartstick::network::BackendClient backendClient(networkManager);
 bool identityReady = false;
 bool networkConfigured = false;
 bool backendConfigured = false;
 bool backendConnected = false;
+bool gpsSimulationStartAttempted = false;
+bool gpsSimulationStarted = false;
+bool gpsSimulationCompletionLogged = false;
 
 }
 
@@ -39,7 +53,7 @@ void setup() {
   }
   networkConfigured = networkManager.begin();
   backendConfigured = backendClient.begin();
-  smartstick::logging::info("GPS: nije aktivan; modul nije pretpostavljen kao spojen.");
+  smartstick::logging::info("GPS: simulacija je spremna za test telemetrije.");
   smartstick::logging::info("Mikrofon i vibro motori: nisu aktivni.");
   smartstick::logging::info("GPIO pinovi ostaju neodabrani do potvrde stvarnog ožičenja.");
 }
@@ -61,6 +75,35 @@ void loop() {
     lastBackendCheckAt = now;
     backendCheckAttempted = true;
     backendConnected = backendClient.checkConnection();
+  }
+
+  if (backendConnected && !gpsSimulationStartAttempted) {
+    gpsSimulationStartAttempted = true;
+    gpsSimulationStarted = gpsManager.begin();
+    if (gpsSimulationStarted) {
+      smartstick::logging::info("GPS simulacija Ploče–Vladimira Nazora 43 je pokrenuta.");
+    } else {
+      smartstick::logging::error("GPS simulaciju nije moguće pokrenuti.");
+    }
+  }
+
+  if (backendConnected && gpsSimulationStarted) {
+    smartstick::gps::GpsFix fix = {};
+    if (gpsManager.poll(fix)) {
+      if (backendClient.sendLocation(fix)) {
+        char locationLine[128];
+        snprintf(locationLine, sizeof(locationLine),
+            "SIMULACIJA GPS: %.7f, %.7f; brzina %.1f m/s.",
+            fix.latitude, fix.longitude, fix.speedMetersPerSecond);
+        smartstick::logging::info(locationLine);
+        if (gpsManager.isFinished() && !gpsSimulationCompletionLogged) {
+          gpsSimulationCompletionLogged = true;
+          smartstick::logging::info("GPS simulacija je stigla do završne koordinate.");
+        }
+      } else {
+        backendConnected = false;
+      }
+    }
   }
 
   if (now - lastStatusAt >= smartstick::config::kStatusIntervalMs) {

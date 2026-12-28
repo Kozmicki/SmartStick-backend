@@ -1,0 +1,20 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { locationSourceFields, validLocation } = require('../src/routes/device-telemetry');
+
+test('telemetry distinguishes simulated GPS fixes from physical device fixes', () => {
+  const baseFix = { latitude: 43.05, longitude: 17.43, accuracy: 5, speed: 15 };
+
+  assert.equal(validLocation(baseFix), true);
+  assert.deepEqual(locationSourceFields(baseFix), { source: 'device' });
+
+  const simulatedFix = { ...baseFix, source: 'simulation' };
+  assert.equal(validLocation(simulatedFix), true);
+  assert.deepEqual(locationSourceFields(simulatedFix), {
+    source: 'simulation',
+    simulationKind: 'firmware_gps'
+  });
+
+  assert.equal(validLocation({ ...baseFix, source: 'unknown' }), false);
+  assert.equal(validLocation({ ...baseFix, source: null }), false);
+});
