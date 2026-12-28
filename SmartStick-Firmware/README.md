@@ -261,6 +261,8 @@ c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
 
 Ovlašteni uređaj šalje WAV na `POST /api/device/voice-command`. Backend koristi postojeći Whisper.cpp servis; prepoznate naredbe poput „Odvedi me do …”, „Želim ići do …” i „Postavi odredište na …” daju tekst odredišta. Ruta se stvara automatski samo uz točno jedan geokodirani rezultat, valjanu pješačku rutu i lokaciju tog uređaja staru najviše pet minuta. Kod neprepoznate naredbe, više kandidata, nedostupnih servisa ili zastarjele lokacije ruta se ne stvara. Uređajem pokrenute sesije nemaju pojedinačnog vlasnika i vidljive su samo korisnicima koji za osobu imaju ovlast `navigation:read`; obavijesti o polasku i dolasku šalju se samo korisnicima s pripadajućim ovlastima.
 
+Backend prepoznaje i konkretni spojeni zapis „Odvedime do …”, koji je opažen pri lokalnoj transkripciji. To ne jamči ispravnu transkripciju ostatka naredbe: bez potvrde korisnika može se dobiti neželjeno odredište. Stvarno snimanje i sigurnu povratnu informaciju tek treba implementirati i testirati nakon odabira mikrofona i aktivacije.
+
 Whisper.cpp ostaje isključen po zadanim postavkama. Za stvarno prepoznavanje govora backend mora imati FFmpeg i Whisper.cpp te konfiguriran model (`WHISPER_ENABLED=true`, `WHISPER_MODEL_PATH=...`). Audio i transkript ne spremaju se u bazu; backend koristi privremeni WAV koji briše nakon obrade. HTTP prijenos u sadašnjoj LAN konfiguraciji nije šifriran, zato uređaj povezivati samo na pouzdanu lokalnu mrežu. Fizički mikrofon, stvarni hrvatski govorni uzorak i produkcijski Whisper model nisu testirani.
 
 Host test firmware simulacije pokrenite iz direktorija `SmartStick-Firmware/`, a Node.js testove iz korijena repozitorija:
@@ -298,6 +300,16 @@ Za integracijske testove koristiti zasebnu lokalnu MongoDB instancu:
 TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test \
   tests/device-telemetry.test.js tests/realtime.integration.test.js
 ```
+
+## Plan provjere stvarnog hardvera
+
+Ovi koraci nisu potvrda da su moduli trenutačno podržani:
+
+1. Utvrditi točne modele modula, njihovo napajanje, raspoložive priključke i ožičenje prije spajanja. Trenutačno GPS i mikrofon nemaju implementirano stvarno očitanje, a motori su zadano simulirani.
+2. Za svaki stvarni ulaz ili izlaz prvo dodati i provjeriti odgovarajući upravljački program; sačuvati odvojeni simulacijski način. Bez potvrđenog izlaza ne oslanjati se na upozorenja uređaja.
+3. U kontroliranom okruženju provjeriti snimanje poznatog govora, prepoznavanje, odbijanje nejasnih naredbi i rad bez mreže. Zabilježiti očekivani i stvarni rezultat bez spremanja osobnih glasovnih snimki bez pristanka.
+4. Odvojeno provjeriti pouzdanost GPS-a, smjer oba motora, nedostupnost senzora, prekid mreže i ponovno pokretanje. SOS, pad i isporuku skrbniku ne proglašavati pouzdanima bez odgovarajućih modula i potpunih testova.
+5. Zabilježiti verzije firmwarea i backenda, korištene module, rezultate i ograničenja u izvještaju; ne koristiti uređaj kao jedini oslonac pri kretanju.
 
 ## Mrežna arhitektura i Bluetooth
 

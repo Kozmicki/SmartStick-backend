@@ -1,5 +1,5 @@
 const destinationPatterns = [
-  /^(?:odvedi|vodi|usmjeri)\s+me\s+(?:do|na)\s+(.+)$/iu,
+  /^(?:odvedi\s*me|(?:vodi|usmjeri)\s+me)\s+(?:do|na)\s+(.+)$/iu,
   /^(?:navigiraj|usmjeri)(?:\s+me)?\s+(?:do|na)\s+(.+)$/iu,
   /^(?:želim\s+(?:ići|doći)|idi|kreni)\s+(?:do|na)\s+(.+)$/iu,
   /^(?:postavi\s+odredište)\s+(?:na|je)\s+(.+)$/iu,

@@ -1,0 +1,29 @@
+# Izvještaj testiranja
+
+Datum: 28. prosinca 2026. Ovaj izvještaj razlikuje automatske testove, simulacije i neizvedene fizičke provjere.
+
+## Izvedeni testovi
+
+| Provjera | Očekivano | Stvarni rezultat i ograničenje |
+| --- | --- | --- |
+| Cijeli Node.js skup prije i poslije ispravka govora, uz zasebnu lokalnu MongoDB instancu | Svi postojeći testovi prolaze bez preskakanja integracijskih testova | **26/26 prošlo u oba pokretanja**, 0 preskočeno. Testovi koriste izdvojene baze i dijelom zamjenske vanjske servise; nisu dokaz rada stvarnog hardvera. |
+| Identitet, privatne IPv4 adrese, GPS simulacija, navigacija i filtar, vibracije, mikrofon, posljednja lokacija | Sedam C++ host testnih programa uspješno završi | **7/7 prošlo**. Mikrofon i motori su simulirani; pohrana identiteta koristi zamjensku implementaciju. |
+| Ispravak prepoznavanja naredbe i integracijski tok s jednoznačnim i dvosmislenim rezultatom | „Odvedime do …” prepoznaje se; dvosmisleno odredište ne stvara rutu | **8/8 ciljanih Node.js testova prošlo** nakon izmjene. Integracijski tok koristi zamjensku transkripciju i navigacijske servise. |
+| Lokalni hrvatski sintetički govor nakon ispravka | Sintetički „Odvedi me do dvorane” transkribira se i izdvaja se odredište | Lokalni Whisper vratio je „Odvedime do dvorane.”, parser je izdvojio „dvorane”. To nije provjera stvarnog mikrofona, geokodiranja ni započinjanja rute. |
+| Lokalna dostupnost | Backend i baza odgovaraju na provjeru zdravlja | Backend je vratio stanje ispravno i bazu povezanu. To nije dokaz dostupnosti s ESP32 ili interneta. |
+
+Prethodno su na istom lokalnom modelu ispitane i sintetičke naredbe „Postavi odredište na autobusni kolodvor” (odredište izdvojeno) te „Odvedi me do autobusnog kolodvora u Pločama” (transkripcija sadržavala i druge pogreške). Rezultat triju sintetičkih primjera ne predstavlja procjenu točnosti modela.
+
+## Ograničenja i testovi koji nisu provedeni
+
+| Scenarij | Potreban očekivani rezultat | Stvarni rezultat |
+| --- | --- | --- |
+| Govor kroz fizički mikrofon, snimanje i slanje s ESP32 | Razumljiva naredba obrađena, nejasna odbijena ili potvrđena | **Nije provedeno:** mikrofon i upravljački program nisu potvrđeni. |
+| Stvarna pješačka ruta, GPS odstupanje i fizički motori | Upute odgovaraju provjerenoj ruti i pouzdanosti GPS-a; nema lažnih smjernica | **Nije provedeno:** dostupni su samo simulator i host testovi. |
+| Stvarni SOS/pad i primitak skrbnika | Upozorenje preživljava prekid, uz vidljivu potvrdu primitka | **Nije provedeno:** uređajska aktivacija i potpuna dostava nisu implementirane. |
+| Dugotrajan rad, RAM, prekid napajanja, veliki broj zapisa i više uređaja | Stabilan rad i provjeren oporavak bez neprimijećenog gubitka kritičnih podataka | **Nije dovršeno:** raniji 15-minutni nadzor prekinut je nakon dva neuspjela očitanja; nije dokaz dugotrajne stabilnosti. |
+| Bluetooth tethering i internet na više telefona | Ponovno povezivanje i stvarna dostupnost odabranih usluga preko svakog telefona | **Nije provedeno.** Ranije PAN uparivanje s jednim telefonom ne dokazuje pristup internetu. |
+| Sigurna ruta do stvarnog ulaza i pristupačnost | Dostupna, fizički provjerena pješačka povezanost | **Nije provedeno:** podaci o pristupačnosti i završni spoj nisu potvrđeni. |
+| TLS s provjerom certifikata i neovisna sigurnosna provjera | Pogrešan certifikat i neovlašteni pristup odbijaju se | **Nije provedeno:** uređaj trenutačno koristi HTTP. |
+
+Testove ponavljati s izoliranom MongoDB instancom i bez diranja postojeće baze. Postojeće naredbe za firmware navedene su u [firmware dokumentaciji](SmartStick-Firmware/README.md), a naredba za Node.js testove u [README-u](README.md#testiranje-sigurnost-i-deployment).

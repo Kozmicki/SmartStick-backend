@@ -321,6 +321,7 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.equal(expiredList.sessions.length, 0);
 
     assert.equal((await requestVoice(null)).status, 401);
+    voiceTranscript = 'Odvedime do Dvorane';
     providerMode = 'ambiguous';
     const ambiguousVoice = await requestVoice(deviceToken);
     assert.equal(ambiguousVoice.status, 409);
@@ -333,7 +334,7 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.equal((await unrecognizedVoice.json()).code, 'DESTINATION_COMMAND_NOT_RECOGNIZED');
     assert.equal(await NavigationSession.countDocuments({ deviceId: device._id }), 0);
 
-    voiceTranscript = 'Odvedi me do Dvorane';
+    voiceTranscript = 'Odvedime do Dvorane';
     providerMode = 'valid';
     const createdByVoice = await requestVoice(deviceToken);
     assert.equal(createdByVoice.status, 201);

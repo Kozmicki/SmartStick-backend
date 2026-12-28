@@ -22,9 +22,13 @@ function makeWav(dataLength = 3200) {
 
 test('izdvaja odredište iz podržanih hrvatskih naredbi', () => {
   assert.equal(extractDestination('Odvedi me do Vladimira Nazora 43, Ploče!'), 'Vladimira Nazora 43, Ploče');
+  assert.equal(extractDestination('Odvedime do autobusnog kolodvora.'), 'autobusnog kolodvora');
+  assert.equal(extractDestination('ODVEDIME NA Dvoranu!'), 'Dvoranu');
   assert.equal(extractDestination('Želim ići na autobusni kolodvor.'), 'autobusni kolodvor');
   assert.equal(extractDestination('Postavi odredište na ljekarnu.'), 'ljekarnu');
   assert.equal(extractDestination('Danas je lijepo vrijeme.'), null);
+  assert.equal(extractDestination('Odvedimen do dvorane.'), null);
+  assert.equal(extractDestination('Odvedime do.'), null);
   assert.equal(extractDestination(`odvedi me do ${'x'.repeat(201)}`), null);
 });
 
