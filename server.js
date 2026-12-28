@@ -13,6 +13,7 @@ const Notification = require('./src/models/notification');
 const { NavigationSession } = require('./src/models/navigation-session');
 const SensorReading = require('./src/models/sensor-reading');
 const { createRealtime } = require('./src/services/realtime');
+const { watchSimulatedLocations } = require('./src/services/simulated-location-events');
 const { createWhisperService } = require('./src/services/whisper');
 
 async function start() {
@@ -26,6 +27,7 @@ async function start() {
   console.log(JSON.stringify({ razina: 'info', događaj: 'baza_povezana' }));
 
   const realtime = createRealtime();
+  const simulatedLocationStream = watchSimulatedLocations(Location, realtime);
   const whisper = createWhisperService(config.whisper);
   const server = createServer(createApp({ realtime, whisper, trustProxy: config.trustProxy }));
   realtime.attach(server);
@@ -48,7 +50,7 @@ async function start() {
   async function stop() {
     if (stopping) return;
     stopping = true;
-    realtime.close().then(async () => {
+    Promise.all([realtime.close(), simulatedLocationStream.close()]).then(async () => {
       try {
         await mongoose.disconnect();
         console.log(JSON.stringify({ razina: 'info', događaj: 'poslužitelj_zaustavljen' }));

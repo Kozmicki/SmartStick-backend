@@ -51,12 +51,12 @@
           <div id="person-details" class="detail-grid"></div>
         </section>
         <section id="map" class="view" hidden>
-          <div class="page-heading"><div><p class="eyebrow">LOKACIJA</p><h1>Karta</h1><p class="muted">Posljednja dostupna lokacija odabrane osobe.</p></div><button class="button secondary" type="button" data-refresh="map">Osvježi lokaciju</button></div>
+          <div class="page-heading"><div><p class="eyebrow">LOKACIJA</p><h1>Karta</h1><p class="muted">Posljednja dostupna lokacija i aktivna planirana ruta odabrane osobe.</p></div><button class="button secondary" type="button" data-refresh="map">Osvježi lokaciju</button></div>
           <article class="panel map-panel">
             <label>Odaberite osobu<select id="map-person"><option value="">Odaberite…</option></select></label>
-            <p class="safety-note">Prikaz nije navigacijska uputa i ne potvrđuje pristupačnost ni sigurnost lokacije. Nova lokacija prikazuje se uživo kada je veza dostupna; povremeno osvježavanje služi kao pričuvna provjera.</p>
+            <p class="safety-note">Plava crta prikazuje preostali dio planirane rute od lokacije do odredišta; prikaz nije navigacijska uputa i ne potvrđuje pristupačnost ni sigurnost lokacije. Nova lokacija prikazuje se uživo kada je veza dostupna; povremeno osvježavanje služi kao pričuvna provjera.</p>
             <p id="map-status" class="muted" role="status">Odaberite osobu za pregled lokacije.</p>
-            <div id="map-view" class="map-view" aria-label="Karta posljednje lokacije" hidden></div>
+            <div id="map-view" class="map-view" aria-label="Karta lokacije i preostale rute" hidden></div>
             <p id="map-attribution" class="map-attribution" hidden>Podaci karte: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© suradnici OpenStreetMapa</a><span id="vector-attribution" hidden> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a></span>.</p>
           </article>
         </section>

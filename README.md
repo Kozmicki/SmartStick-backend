@@ -77,7 +77,7 @@ Administratorska stranica i njezina skripta zahtijevaju prijavu i ulogu `admin`;
 
 Otvorite `/user`, primjerice `http://localhost:3000/user`, i prijavite se računom koji je kreirao administrator. Samostalna registracija nije omogućena. Administratorska i korisnička prijava koriste odvojene kolačiće pa mogu biti aktivne istodobno u istom pregledniku.
 
-Sučelje prikazuje osobe, dostupne podatke uređaja, posljednju lokaciju, povijest lokacija, senzorske zapise i vlastite obavijesti. Kada je Socket.IO veza dostupna, odabrana osoba i uređaj osvježavaju se događajima uživo; karta i povijest provjeravaju se i svakih 10 sekundi dok je stranica vidljiva kao pričuva. Prikazana lokacija može biti zastarjela i ne predstavlja sigurnu ili pristupačnu navigacijsku uputu.
+Sučelje prikazuje osobe, dostupne podatke uređaja, posljednju lokaciju, povijest lokacija, senzorske zapise i vlastite obavijesti. Kada je Socket.IO veza dostupna, odabrana osoba i uređaj osvježavaju se događajima uživo; nakon ponovnog spajanja osvježava se i trenutačni prikaz. Simulirane lokacije izravno spremljene u bazu objavljuju se preko MongoDB Change Streama. Karta i povijest provjeravaju se i svakih 10 sekundi dok je stranica vidljiva kao pričuva. Na karti se aktivna planirana ruta prikazuje automatski, a crta se skraćuje od trenutačne lokacije prema odredištu. Prikazana lokacija može biti zastarjela i ne predstavlja sigurnu ili pristupačnu navigacijsku uputu.
 
 Lokacije označene kao `simulation` u svim se prikazima označavaju kao simulirane, a stariji zapisi bez oznake prikazuju se s nepoznatim izvorom. Starije verzije aplikacije ne prikazuju tu oznaku: nemojte ih koristiti za pregled baze koja sadrži simulirane lokacije.
 
@@ -87,7 +87,7 @@ Za razvoj se može pokrenuti ograničena simulacija za već povezani aktivni ure
 POTVRDA_SIMULACIJE=da npm run simulate-ploce -- OZNAKA_UREĐAJA
 ```
 
-Skripta dodaje 11 zapisa u bazu zadanu s `MONGODB_URI`, po jedan svakih 30 sekundi. To su izmišljene točke između približnih adresa tržnice i dvorane u Pločama, a ne provjerena pješačka ruta ni podaci stvarnog uređaja. Zapisi ostaju u povijesti povezane osobe; nemojte pokretati simulaciju nad stvarnom poviješću bez odgovarajuće dozvole. Skripta ne mijenja uređaj ni njegov token, a zaustavlja se ako uređaj ili povezana osoba više nisu aktivni ili se povezanost promijeni. Pokretanje prekinite s `Ctrl+C`; već spremljeni zapisi ostaju u bazi.
+Skripta dodaje 11 zapisa u bazu zadanu s `MONGODB_URI`, po jedan svakih 30 sekundi. To su izmišljene točke između približnih adresa tržnice i dvorane u Pločama, a ne provjerena pješačka ruta ni podaci stvarnog uređaja. MongoDB Change Stream uživo objavljuje simulirane lokacije kada baza podržava Change Streams; u suprotnom ostaje pričuvno osvježavanje svakih 10 sekundi. Zapisi ostaju u povijesti povezane osobe; nemojte pokretati simulaciju nad stvarnom poviješću bez odgovarajuće dozvole. Skripta ne mijenja uređaj ni njegov token, a zaustavlja se ako uređaj ili povezana osoba više nisu aktivni ili se povezanost promijeni. Pokretanje prekinite s `Ctrl+C`; već spremljeni zapisi ostaju u bazi.
 
 Karta koristi lokalne OpenStreetMap podatke iz direktorija `OSM_TILES_DIR` ili zadanog `./tiles`. Podržane su PNG pločice u strukturi `{z}/{x}/{y}.png` za razine 0–19 i lokalna vektorska podloga za Ploče. Ako podloga nije dostupna, prikazuje se samo oznaka lokacije i jasna poruka. Pri korištenju vlastitih podataka poštujte uvjete licence i atribuciju izvora.
 

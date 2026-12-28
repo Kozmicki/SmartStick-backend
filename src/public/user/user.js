@@ -11,6 +11,9 @@ const pages = { persons: 1, history: 1, notifications: 1, navigation: 1 };
 const message = document.querySelector('#message');
 let mapInstance;
 let mapMarker;
+let mapRouteLine;
+let mapRouteProgressSessionId = '';
+let mapRouteProgressMeters = 0;
 let mapSummary = '';
 let mapNote = '';
 let mapRouteNote = '';
@@ -72,11 +75,33 @@ function refreshRealtimeView(personId, kind) {
   }
 }
 
+function refreshCurrentRealtimeView() {
+  const section = currentSection();
+  if (section === 'map') {
+    const personId = document.querySelector('#map-person').value;
+    if (personId) loadMap(personId, { refresh: true });
+  } else if (section === 'history') {
+    const personId = document.querySelector('#history-person').value;
+    if (personId) loadHistory(personId, { refresh: true });
+  } else if (section === 'dashboard') {
+    loadDashboard().catch((error) => notify(`Osvježavanje pregleda nije uspjelo: ${error.message}`, true));
+  } else if (section === 'person') {
+    const personId = window.location.hash.slice(1).split('/')[1];
+    if (personId) loadPerson(personId, navigationRequest).catch((error) => notify(`Osvježavanje podataka nije uspjelo: ${error.message}`, true));
+  } else if (section === 'navigation') {
+    const personId = document.querySelector('#navigation-person').value;
+    if (personId) loadNavigation(personId).catch((error) => notify(`Osvježavanje ruta nije uspjelo: ${error.message}`, true));
+  } else if (section === 'notifications') {
+    loadNotifications().catch((error) => notify(`Osvježavanje obavijesti nije uspjelo: ${error.message}`, true));
+  }
+}
+
 function connectRealtime() {
   realtimeSocket = window.io({ autoConnect: false, withCredentials: true });
   realtimeSocket.on('connect', () => {
     document.querySelector('#realtime-status').textContent = 'Povezano uživo';
     syncRealtimeSubscriptions(true);
+    refreshCurrentRealtimeView();
   });
   realtimeSocket.on('disconnect', () => {
     document.querySelector('#realtime-status').textContent = 'Veza uživo nije dostupna';
@@ -347,12 +372,77 @@ function resetMap() {
     mapInstance = undefined;
   }
   mapMarker = undefined;
+  mapRouteLine = undefined;
+  mapRouteProgressSessionId = '';
+  mapRouteProgressMeters = 0;
   mapSummary = '';
   mapNote = '';
   mapRouteNote = '';
   document.querySelector('#map-view').hidden = true;
   document.querySelector('#map-attribution').hidden = true;
   document.querySelector('#vector-attribution').hidden = true;
+}
+
+function renderMapRoute(session, location) {
+  const sessionId = session ? String(session._id) : '';
+  if (mapRouteProgressSessionId !== sessionId) {
+    mapRouteProgressSessionId = sessionId;
+    mapRouteProgressMeters = 0;
+  }
+  mapRouteNote = session
+    ? ` Plava crta prikazuje preostali dio rute do odredišta; početak: ${locationSource(session.origin)}.`
+    : '';
+  if (!mapInstance) return;
+  if (!session?.route?.points?.length) {
+    mapRouteLine?.remove();
+    mapRouteLine = undefined;
+    return;
+  }
+  const routePoints = session.route.points;
+  let points = routePoints.map((point) => [point.latitude, point.longitude]);
+  if (location?.timestamp && Date.parse(location.timestamp) >= Date.parse(session.origin.timestamp)) {
+    const currentLocation = { lat: location.latitude, lng: location.longitude };
+    const latitudeScale = 111320;
+    const longitudeScale = latitudeScale * Math.cos(session.origin.point.latitude * Math.PI / 180);
+    let distanceAlong = 0;
+    let nearest;
+    for (let index = 0; index < routePoints.length - 1; index++) {
+      const from = routePoints[index];
+      const to = routePoints[index + 1];
+      const fromX = (from.longitude - currentLocation.lng) * longitudeScale;
+      const fromY = (from.latitude - currentLocation.lat) * latitudeScale;
+      const dx = (to.longitude - from.longitude) * longitudeScale;
+      const dy = (to.latitude - from.latitude) * latitudeScale;
+      const segmentLength = Math.hypot(dx, dy);
+      if (segmentLength === 0) continue;
+      const minimumFraction = Math.max(0, (mapRouteProgressMeters - distanceAlong) / segmentLength);
+      if (minimumFraction > 1) {
+        distanceAlong += segmentLength;
+        continue;
+      }
+      const fraction = Math.max(minimumFraction, Math.min(1, -(fromX * dx + fromY * dy) / (segmentLength ** 2)));
+      const offsetX = fromX + fraction * dx;
+      const offsetY = fromY + fraction * dy;
+      const distanceFromLocation = offsetX ** 2 + offsetY ** 2;
+      if (!nearest || distanceFromLocation < nearest.distanceFromLocation) {
+        nearest = { index, fraction, distanceFromLocation, distanceAlong: distanceAlong + fraction * segmentLength };
+      }
+      distanceAlong += segmentLength;
+    }
+    if (nearest) {
+      mapRouteProgressMeters = Math.max(mapRouteProgressMeters, nearest.distanceAlong);
+      points = [
+        [currentLocation.lat, currentLocation.lng],
+        ...routePoints.slice(nearest.index + 1).map((point) => [point.latitude, point.longitude])
+      ];
+    }
+  }
+  if (mapRouteLine) {
+    mapRouteLine.setLatLngs(points);
+  } else {
+    mapRouteLine = L.polyline(points, { color: '#176bc0', weight: 5 }).addTo(mapInstance);
+  }
+  mapInstance.fitBounds(mapRouteLine.getBounds(), { padding: [40, 40], maxZoom: 17, animate: false });
 }
 
 async function loadMap(personId, { refresh = false } = {}) {
@@ -373,7 +463,10 @@ async function loadMap(personId, { refresh = false } = {}) {
       if (sequence !== mapRequest) return;
       routeSession = result.session;
       if (routeSession.personId !== personId || !routeSession.route?.points?.length) throw new Error('Ruta nije dostupna za odabranu osobu.');
-      mapRouteNote = ` Planirana ruta od ${formatTime(routeSession.route.calculatedAt)}; početak: ${locationSource(routeSession.origin)}.`;
+    } else {
+      const result = await api(`/api/navigation/sessions/active?personId=${personId}`);
+      if (sequence !== mapRequest) return;
+      routeSession = result.session;
     }
     let location = data.locations[0];
     let locationLabel = 'Posljednja lokacija';
@@ -389,10 +482,12 @@ async function loadMap(personId, { refresh = false } = {}) {
     mapSummary = `${locationLabel}: ${coordinates(location)} · ${formatTime(location.timestamp)}. Izvor: ${locationSource(location)}.`;
     if (mapInstance) {
       const position = L.latLng(location.latitude, location.longitude);
-      if (!mapMarker.getLatLng().equals(position)) {
+      const moved = !mapMarker.getLatLng().equals(position);
+      if (moved) {
         mapMarker.setLatLng(position);
-        mapInstance.panTo(position);
       }
+      renderMapRoute(routeSession, location);
+      if (moved && !routeSession) mapInstance.panTo(position);
       status.textContent = `${mapSummary}${mapRouteNote}${mapNote}`;
       return;
     }
@@ -425,10 +520,7 @@ async function loadMap(personId, { refresh = false } = {}) {
     }).setView([location.latitude, location.longitude], 15);
     L.control.zoom({ zoomInTitle: 'Povećaj prikaz', zoomOutTitle: 'Smanji prikaz' }).addTo(mapInstance);
     mapMarker = L.circleMarker([location.latitude, location.longitude], { radius: 9, color: '#117c74', fillOpacity: 0.8 }).addTo(mapInstance);
-    if (routeSession) {
-      const routeLine = L.polyline(routeSession.route.points.map((point) => [point.latitude, point.longitude]), { color: '#176bc0', weight: 5 }).addTo(mapInstance);
-      mapInstance.fitBounds(routeLine.getBounds(), { padding: [25, 25] });
-    }
+    renderMapRoute(routeSession, location);
     mapNote = vectorAvailable ? ' Lokalna podloga pokriva područje Ploča.' :
       tilesAvailable ? '' : ' Lokalni podaci karte nisu postavljeni; prikazana je samo oznaka lokacije.';
     status.textContent = `${mapSummary}${mapRouteNote}${mapNote}`;

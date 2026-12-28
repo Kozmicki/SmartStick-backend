@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const { createHash, randomBytes } = require('node:crypto');
 const { createServer } = require('node:http');
 const mongoose = require('mongoose');
@@ -7,6 +8,7 @@ const { io: createSocket } = require('socket.io-client');
 const { createApp } = require('../src/app');
 const { createInitialAdmin } = require('../src/services/bootstrap-admin');
 const { createRealtime, DEVICE_OFFLINE_AFTER_MS } = require('../src/services/realtime');
+const { watchSimulatedLocations } = require('../src/services/simulated-location-events');
 const User = require('../src/models/user');
 const Session = require('../src/models/session');
 const Person = require('../src/models/person');
@@ -224,6 +226,34 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     ]);
     assert.equal(alertUpdate.notification.type, 'sos');
     assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:test-event-1` }), 1);
+
+    const changeStream = new EventEmitter();
+    changeStream.close = async () => {};
+    let changePipeline;
+    const simulatedWatcher = watchSimulatedLocations({
+      watch(pipeline) {
+        changePipeline = pipeline;
+        return changeStream;
+      }
+    }, realtime);
+    assert.deepEqual(changePipeline, [{
+      $match: { operationType: 'insert', 'fullDocument.source': 'simulation' }
+    }]);
+    const simulatedLocationEvent = nextEvent(caregiver, 'location:update');
+    changeStream.emit('change', {
+      operationType: 'insert',
+      fullDocument: {
+        personId: person._id,
+        latitude: 43.054,
+        longitude: 17.432,
+        timestamp: new Date(),
+        source: 'simulation'
+      }
+    });
+    const simulatedUpdate = await simulatedLocationEvent;
+    assert.equal(simulatedUpdate.location.source, 'simulation');
+    assert.equal(simulatedUpdate.location.latitude, 43.054);
+    await simulatedWatcher.close();
 
     const duplicate = await request('/api/device/telemetry', 'POST', deviceToken, {
       alerts: [{ type: 'sos', eventId: 'test-event-1' }]

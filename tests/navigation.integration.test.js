@@ -83,6 +83,7 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     };
     let grantId = await createGrant(user.id, ['person:read', 'location:read']);
     assert.equal((await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).status, 404);
+    assert.deepEqual(await (await request(`/api/navigation/sessions/active?personId=${personId}`, 'GET', userToken)).json(), { session: null });
     assert.equal((await request('/api/navigation/sessions', 'POST', userToken, { personId, destination })).status, 404);
     assert.equal((await request(`/api/access/${grantId}`, 'DELETE', adminToken)).status, 200);
     grantId = await createGrant(user.id, ['person:read', 'location:read', 'navigation:read']);
@@ -145,12 +146,17 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.deepEqual(plannedSession.route.points, [{ latitude: 43.055, longitude: 17.43 }, { latitude: 43.056, longitude: 17.431 }]);
     assert.equal(plannedSession.route.distanceMeters, 1200);
     assert.equal(routeBody.costing, 'pedestrian');
+    const activeRoute = await (await request(`/api/navigation/sessions/active?personId=${personId}`, 'GET', userToken)).json();
+    assert.equal(String(activeRoute.session._id), String(session._id));
+    assert.deepEqual(activeRoute.session.route.points, plannedSession.route.points);
+    assert.deepEqual(await (await request(`/api/navigation/sessions/active?personId=${personId}`, 'GET', otherToken)).json(), { session: null });
     const listed = await (await request(`/api/navigation/sessions?personId=${personId}`, 'GET', userToken)).json();
     assert.equal(listed.sessions[0].route.points, undefined);
     assert.equal((await request(`/api/navigation/sessions/${session._id}/route`, 'POST', userToken)).status, 409);
 
     const finished = await (await request(`/api/navigation/sessions/${session._id}/finish`, 'POST', userToken)).json();
     assert.equal(finished.session.status, 'finished');
+    assert.deepEqual(await (await request(`/api/navigation/sessions/active?personId=${personId}`, 'GET', userToken)).json(), { session: null });
     assert.equal(new Date(finished.session.expiresAt).getTime() - new Date(finished.session.finishedAt).getTime(), RETENTION_MS);
     assert.equal((await request(`/api/access/${grantId}`, 'DELETE', adminToken)).status, 200);
     assert.equal((await request(`/api/navigation/sessions/${session._id}`, 'GET', userToken)).status, 404);

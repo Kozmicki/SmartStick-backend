@@ -70,6 +70,26 @@ router.get('/sessions', async (req, res) => {
   res.json({ sessions: sessions.slice(0, 50), page, hasMore: sessions.length > 50 });
 });
 
+router.get('/sessions/active', async (req, res) => {
+  const { personId } = req.query;
+  if (!validId(personId)) return res.status(400).json({ poruka: 'Unesite valjan identifikator osobe.' });
+  const [personReadable, locationReadable, navigationReadable] = await Promise.all([
+    canReadPerson(req.user, personId, 'person:read'),
+    canReadPerson(req.user, personId, 'location:read'),
+    canReadPerson(req.user, personId, 'navigation:read')
+  ]);
+  if (!personReadable || !locationReadable) return unavailable(res);
+  if (!navigationReadable) return res.json({ session: null });
+  const session = await NavigationSession.findOne({
+    userId: req.user._id,
+    personId,
+    status: 'planned',
+    expiresAt: { $gt: new Date() },
+    'route.points.0': { $exists: true }
+  }).sort({ createdAt: -1, _id: -1 });
+  res.json({ session });
+});
+
 router.post('/sessions', async (req, res) => {
   const { personId, destination } = req.body || {};
   if (!validId(personId) || !validPoint(destination?.point) || !validText(destination?.label, 200)) {
