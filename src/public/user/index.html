@@ -56,6 +56,11 @@
             <label>Odaberite osobu<select id="map-person"><option value="">Odaberite…</option></select></label>
             <p class="safety-note">Plava crta prikazuje preostali dio planirane rute od lokacije do odredišta; prikaz nije navigacijska uputa i ne potvrđuje pristupačnost ni sigurnost lokacije. Nova lokacija prikazuje se uživo kada je veza dostupna; povremeno osvježavanje služi kao pričuvna provjera.</p>
             <p id="map-status" class="muted" role="status">Odaberite osobu za pregled lokacije.</p>
+            <dl id="map-telemetry" class="map-telemetry" aria-label="Telemetrija lokacije" hidden>
+              <div><dt>Brzina</dt><dd id="map-speed">Nije dostupna</dd></div>
+              <div><dt>Do odredišta</dt><dd id="map-distance">Nije dostupno</dd></div>
+              <div><dt>Procijenjeno vrijeme</dt><dd id="map-eta">Nije dostupno</dd></div>
+            </dl>
             <div id="map-view" class="map-view" aria-label="Karta lokacije i preostale rute" hidden></div>
             <p id="map-attribution" class="map-attribution" hidden>Podaci karte: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© suradnici OpenStreetMapa</a><span id="vector-attribution" hidden> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a></span>.</p>
           </article>

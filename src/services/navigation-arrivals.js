@@ -43,7 +43,7 @@ async function checkNavigationArrivals(location, realtime) {
         sourceEventId,
         type: 'navigation_arrival',
         title: 'Uređaj je stigao na odredište',
-        message: `Odredište: ${session.destination.label}.`
+        message: `${session.destination.label}.`
       });
       notificationCreated = true;
     } catch (error) {

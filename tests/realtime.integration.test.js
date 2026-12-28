@@ -201,7 +201,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.deepEqual(subscribed, { ok: true, subscribed: ['location', 'device', 'sensor'] });
 
     const payload = {
-      location: { latitude: 43.05315, longitude: 17.4332, accuracy: 8 },
+      location: { latitude: 43.05315, longitude: 17.4332, accuracy: 8, speed: 10 },
       batteryLevel: 82,
       sensors: [{ type: 'heart_rate', value: 76, unit: 'bpm' }],
       alerts: [{ type: 'sos', eventId: 'test-event-1' }]
@@ -219,6 +219,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       locationEvent, deviceEvent, sensorEvent, alertEvent
     ]);
     assert.equal(locationUpdate.location.source, 'device');
+    assert.equal(locationUpdate.location.speed, 10);
     assert.equal(deviceUpdate.status, 'online');
     assert.equal(deviceUpdate.batteryLevel, 82);
     assert.deepEqual(sensorUpdate.sensors.map(({ type, value, unit }) => ({ type, value, unit })), [
@@ -253,6 +254,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     const [arrivalAlert, arrivalLocation] = await Promise.all([arrivalAlertEvent, arrivalLocationEvent]);
     assert.equal(arrivalAlert.notification.type, 'navigation_arrival');
     assert.equal(arrivalAlert.notification.title, 'Uređaj je stigao na odredište');
+    assert.equal(arrivalAlert.notification.message, 'Odredište za provjeru dolaska.');
     assert.equal(arrivalLocation.location.latitude, deviceArrivalDestination.latitude);
     assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'finished');
     assert.equal(await Notification.countDocuments({
