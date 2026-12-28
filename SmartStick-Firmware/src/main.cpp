@@ -22,6 +22,7 @@
 #include "motors/MotorOutput.h"
 #include "motors/VibrationManager.h"
 #include "motors/VoiceFeedbackCoordinator.h"
+#include "navigation/NavigationSignal.h"
 #include "navigation/NavigationState.h"
 #include "navigation/RouteManager.h"
 #include "network/BackendClient.h"
@@ -73,10 +74,12 @@ bool gpsSimulationStarted = false;
 bool gpsSimulationCompletionLogged = false;
 bool voiceSimulationAttempted = false;
 std::atomic<bool> voiceTaskRunning(false);
-std::atomic<smartstick::navigation::DeviationSide> vibrationDeviation(
-    smartstick::navigation::DeviationSide::OnRoute);
+smartstick::navigation::NavigationSignal navigationSignal(
+    smartstick::config::kGpsSimulationNavigationTimeoutMs);
 std::atomic<bool> vibrationTaskFailed(false);
-bool voiceVibrationTaskCreated = false;
+std::atomic<bool> navigationSignalExpired(false);
+std::atomic<bool> voiceFeedbackSkipped(false);
+bool vibrationTaskCreated = false;
 char deviceName[32] = {};
 
 uint64_t buttonPinMask(int pin) {
@@ -88,7 +91,7 @@ uint64_t buttonPinMask(int pin) {
 }
 
 bool requestVoiceOutcome(bool success) {
-  if (!voiceVibrationTaskCreated || vibrationTaskFailed ||
+  if (!vibrationTaskCreated || vibrationTaskFailed ||
       !voiceFeedback.requestOutcome(success)) {
     smartstick::logging::warning("Vibracijsku potvrdu nije moguće pokrenuti.");
     return false;
@@ -96,16 +99,19 @@ bool requestVoiceOutcome(bool success) {
   return true;
 }
 
-void voiceVibrationTask(void*) {
+void vibrationTask(void*) {
   while (!vibrationTaskFailed) {
-    const uint32_t nowMs = static_cast<uint32_t>(esp_timer_get_time() / 1000);
-    const smartstick::navigation::DeviationSide side = vibrationDeviation.load();
+    const uint64_t timeMs = static_cast<uint64_t>(esp_timer_get_time() / 1000);
+    const uint32_t nowMs = static_cast<uint32_t>(timeMs);
+    bool expired = false;
+    const smartstick::navigation::DeviationSide side =
+        navigationSignal.read(timeMs, expired);
     const bool navigationAlert = side != smartstick::navigation::DeviationSide::OnRoute;
     const smartstick::motors::FeedbackUpdate result =
         voiceFeedback.update(side, navigationAlert, nowMs);
+    if (expired) navigationSignalExpired = true;
     if (result == smartstick::motors::FeedbackUpdate::Skipped) {
-      smartstick::logging::warning(
-          "Vibracijska potvrda je preskočena zbog navigacije ili druge potvrde.");
+      voiceFeedbackSkipped = true;
     } else if (result == smartstick::motors::FeedbackUpdate::OutputFailed) {
       vibrationManager.cancelVoiceFeedback();
       if (!vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
@@ -127,7 +133,7 @@ void voiceVibrationTask(void*) {
 }
 
 bool waitForListeningFeedback() {
-  if (!voiceVibrationTaskCreated || vibrationTaskFailed ||
+  if (!vibrationTaskCreated || vibrationTaskFailed ||
       !voiceFeedback.requestListening()) {
     smartstick::logging::warning("Početnu vibraciju nije moguće pokrenuti.");
     return false;
@@ -248,14 +254,15 @@ void setup() {
         ? "Vibro motori rade u simulacijskom načinu."
         : "Vibro motori rade putem PWM izlaza.");
   }
-  if (voiceButtonReady && vibrationReady) {
+  if (vibrationReady) {
     const BaseType_t taskCreated = xTaskCreatePinnedToCore(
-        voiceVibrationTask, "smartstick_vibration", 4096, nullptr, 2, nullptr, 0);
+        vibrationTask, "smartstick_vibration", 4096, nullptr, 2, nullptr, 0);
     if (taskCreated == pdPASS) {
-      voiceVibrationTaskCreated = true;
+      vibrationTaskCreated = true;
     } else {
+      vibrationReady = false;
       voiceButtonReady = false;
-      smartstick::logging::error("Zadatak vibracijskih potvrda nije moguće pokrenuti.");
+      smartstick::logging::error("Zadatak za upravljanje vibracijama nije moguće pokrenuti.");
     }
   } else if (voiceButtonReady) {
     voiceButtonReady = false;
@@ -296,8 +303,9 @@ void loop() {
   static bool wasNetworkConnected = false;
   static bool simulatedSensorsAttempted = false;
   static unsigned long lastSimulatedSensorsAt = 0;
-  static bool vibrationErrorReported = false;
   static uint32_t lastSimulationRouteRevision = 0;
+  static uint64_t lastNavigationFixAt = 0;
+  static bool hasNavigationFix = false;
   static unsigned long lastDeviationLogAt = 0;
   static bool deviationWasReported = false;
   static smartstick::navigation::DeviationSide lastDeviationSide =
@@ -305,10 +313,19 @@ void loop() {
   const unsigned long now =
       static_cast<unsigned long>(esp_timer_get_time() / 1000);
 
+  if (navigationSignalExpired.exchange(false)) {
+    smartstick::logging::warning(
+        "GPS očitanje je zastarjelo; navigacijska naredba je poništena.");
+  }
+  if (voiceFeedbackSkipped.exchange(false)) {
+    smartstick::logging::warning(
+        "Vibracijska potvrda je preskočena zbog navigacije ili druge potvrde.");
+  }
   networkManager.loop();
   const bool networkConnected = networkManager.isConnected();
   if (!networkConnected) {
     backendConnected = false;
+    navigationSignal.clear();
     backendCheckAttempted = false;
     simulatedSensorsAttempted = false;
   } else if (!wasNetworkConnected) {
@@ -324,6 +341,7 @@ void loop() {
     lastBackendCheckAt = now;
     backendCheckAttempted = true;
     backendConnected = backendClient.checkConnection();
+    if (!backendConnected) navigationSignal.clear();
   }
 
   const bool needsNextRoutePage = gpsSimulationStarted && gpsManager.isFinished() &&
@@ -349,21 +367,26 @@ void loop() {
     }
   }
 
-  bool navigationInvalidated = false;
   if (gpsSimulationStarted) {
     if (lastSimulationRouteRevision != routeManager.revision()) {
       lastSimulationRouteRevision = routeManager.revision();
       navigationState.synchronizeRoute(routeManager);
+      hasNavigationFix = false;
       deviationWasReported = false;
       lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
-      vibrationDeviation = smartstick::navigation::DeviationSide::OnRoute;
-      navigationInvalidated = true;
+      navigationSignal.clear();
       if (routeManager.hasActiveRoute()) {
         gpsSimulationCompletionLogged = false;
       }
     }
     smartstick::gps::GpsFix fix = {};
     if (gpsManager.poll(fix)) {
+      const uint64_t fixAt = static_cast<uint64_t>(esp_timer_get_time() / 1000);
+      if (hasNavigationFix &&
+          fixAt - lastNavigationFixAt >= smartstick::config::kGpsSimulationNavigationTimeoutMs) {
+        navigationState.reset();
+        hasNavigationFix = false;
+      }
       if (routeManager.hasActiveRoute()) {
         std::memcpy(fix.simulationRouteId, routeManager.sessionId(),
                     sizeof(fix.simulationRouteId));
@@ -372,7 +395,14 @@ void loop() {
       }
       latestLocation.update(fix);
       if (navigationState.update(fix, routeManager)) {
+        lastNavigationFixAt = fixAt;
+        hasNavigationFix = true;
         const smartstick::navigation::DeviationResult& deviation = navigationState.result();
+        if (backendConnected && deviation.outsideDeadZone) {
+          navigationSignal.publish(deviation.side, fixAt);
+        } else {
+          navigationSignal.clear();
+        }
         if (deviation.outsideDeadZone) {
           const bool sideChanged = deviation.side != lastDeviationSide;
           if (!deviationWasReported || sideChanged ||
@@ -400,30 +430,17 @@ void loop() {
           lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
         }
       } else {
+        hasNavigationFix = false;
         if (routeManager.hasActiveRoute()) {
           smartstick::logging::warning(
               "GPS ili ruta nisu valjani; prethodno navigacijsko odstupanje je poništeno.");
         }
         deviationWasReported = false;
         lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
-        vibrationDeviation = smartstick::navigation::DeviationSide::OnRoute;
-        navigationInvalidated = true;
+        navigationSignal.clear();
       }
 
     }
-  }
-
-  if (navigationInvalidated && !deviationWasReported && vibrationReady &&
-      !voiceVibrationTaskCreated &&
-      !vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
-                               false, static_cast<uint32_t>(now))) {
-    smartstick::logging::error(
-        "Nije moguće zaustaviti navigacijske vibracije; pokušavam ponovno.");
-    if (!vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
-                                 false, static_cast<uint32_t>(now))) {
-      smartstick::logging::error("Vibro izlaze nije moguće zaustaviti.");
-    }
-    vibrationReady = false;
   }
 
   smartstick::gps::GpsFix sentFix = {};
@@ -443,6 +460,7 @@ void loop() {
     }
   } else if (locationResult == smartstick::telemetry::SendResult::Failed) {
     backendConnected = false;
+    navigationSignal.clear();
   }
 
   if (backendConnected && !voiceTaskRunning &&
@@ -452,6 +470,7 @@ void loop() {
     lastSimulatedSensorsAt = now;
     if (!backendClient.sendSimulatedSensors(gpsSimulationStarted)) {
       backendConnected = false;
+      navigationSignal.clear();
     }
   }
 
@@ -477,29 +496,6 @@ void loop() {
     voiceButtonReady = false;
     smartstick::logging::error("Glasovni ulaz je isključen zbog greške vibro izlaza.");
   }
-  if (vibrationReady) {
-    const bool activeDeviation = backendConnected && gpsSimulationStarted &&
-        routeManager.hasActiveRoute() && deviationWasReported;
-    const smartstick::navigation::DeviationSide vibrationSide = activeDeviation
-        ? lastDeviationSide
-        : smartstick::navigation::DeviationSide::OnRoute;
-    if (voiceVibrationTaskCreated) {
-      vibrationDeviation = vibrationSide;
-    } else if (!vibrationManager.update(vibrationSide, activeDeviation,
-                                        static_cast<uint32_t>(now))) {
-      if (!vibrationErrorReported) {
-        smartstick::logging::error(
-            "Neuspjelo upravljanje vibro motorima; pokušavam zaustaviti izlaze.");
-        vibrationErrorReported = true;
-      }
-      if (!vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
-                                   false, static_cast<uint32_t>(now))) {
-        smartstick::logging::error("Vibro izlaze nije moguće zaustaviti.");
-      }
-      vibrationReady = false;
-    }
-  }
-
   if (smartstick::config::kMicrophoneSimulationEnabled &&
       backendConnected && microphoneReady && !voiceSimulationAttempted) {
     voiceSimulationAttempted = true;

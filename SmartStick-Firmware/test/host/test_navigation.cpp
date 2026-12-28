@@ -128,6 +128,9 @@ int main() {
   assert(motorOutput.left == 0 && motorOutput.right == 0);
   assert(navigation.update(leftOfRoute, routeManager));
   assert(navigation.result().side == DeviationSide::Left);
+  navigation.reset();
+  assert(navigation.update(rightOfRoute, routeManager));
+  assert(navigation.result().side == DeviationSide::Right);
   routeManager.clear();
   assert(navigation.synchronizeRoute(routeManager));
   assert(!navigation.update(leftOfRoute, routeManager));

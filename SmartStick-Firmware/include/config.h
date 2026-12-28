@@ -77,6 +77,7 @@ constexpr double kGpsSimulationStartLatitude = 43.0487369;
 constexpr double kGpsSimulationStartLongitude = 17.434525;
 constexpr double kGpsSimulationStepMeters = 15.0;
 constexpr unsigned long kGpsSimulationIntervalMs = 1000UL;
+constexpr uint32_t kGpsSimulationNavigationTimeoutMs = 3 * kGpsSimulationIntervalMs;
 constexpr double kGpsSimulationAccuracyMeters = 5.0;
 constexpr bool kVibrationSimulationEnabled = SMARTSTICK_VIBRATION_SIMULATION != 0;
 constexpr unsigned long kVibrationPulsePeriodMs = 600UL;

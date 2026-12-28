@@ -38,6 +38,8 @@ class NavigationState {
 
   const DeviationResult& result() const { return result_; }
 
+  void reset() { clear(); }
+
  private:
   void clear() {
     filter_.reset();
