@@ -94,6 +94,15 @@ U izborniku **Navigacija i rute** odaberite osobu, unesite naziv i koordinate od
 
 Pretraživanje odredišta i izračun pješačke rute zahtijevaju zasebno postavljene privatne Nominatim i Valhalla servise. Oni nisu uključeni ni automatski instalirani. Dok nisu postavljeni, pretraživanje i izračun vraćaju poruku da servis nije dostupan; ručni unos i spremanje nacrta i dalje rade. Postavljena adresa ne potvrđuje da servis radi. Zahtjevi se mogu slati samo na numeričke adrese `127.0.0.1` ili `[::1]`, bez putanje, korisničkih podataka, parametara ili preusmjeravanja. Konfigurirajte isključivo servise kojima vjerujete: Nominatim prima traženo odredište, a Valhalla početne i odredišne koordinate. I lokalni servisi mogu voditi zapisnike ili prosljeđivati podatke, pa ih treba odgovarajuće osigurati.
 
+Na računalu na kojem su servisi zasebno pripremljeni za Hrvatsku, u lokalnom `.env` mogu se postaviti adrese:
+
+```sh
+NOMINATIM_URL=http://127.0.0.1:28566
+VALHALLA_URL=http://127.0.0.1:28567
+```
+
+Nakon promjene ponovno pokrenite aplikaciju. Servisi i njihovi podaci nisu dio repozitorija i moraju raditi na istom računalu kao aplikacija. Pripremljeni OpenStreetMap podaci su presjek i ne ažuriraju se automatski; pokrivenost i točnost nisu zajamčene, osobito uz granicu izvatka. Lokalni Nominatim pripremljen bez Wikipedia/Wikidata podataka može slabije rangirati rezultate. Podaci za izračun ruta ne proširuju automatski prikaz podloge karte, koja je zasad detaljno pripremljena za područje Ploča. Postojećim korisnicima administrator po potrebi mora dodijeliti navigacijske ovlasti.
+
 Izračunata ruta može se prikazati na karti i ostaje u pripadajućoj sesiji. Rute nisu provjerene za sigurnost, pristupačnost ni pouzdanost i nisu upute za kretanje. Praćenje uživo, provjera stvarnog kretanja, navigacijske upute i komunikacija s GPS uređajem još nisu implementirani; završetak pripreme ne znači da je osoba prošla rutu.
 
 Otvoreni nacrti i planirane rute istječu sedam dana nakon posljednje promjene, a završene sesije sedam dana nakon završetka. Istekli zapisi odmah se isključuju iz API-ja; MongoDB TTL ih fizički briše naknadno, ne nužno u točno vrijeme isteka. Pravilo se odnosi samo na navigacijske sesije i spremljene rute, ne na povijest lokacija.
