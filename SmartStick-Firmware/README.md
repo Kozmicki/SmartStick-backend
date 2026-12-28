@@ -67,7 +67,9 @@ Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u M
 
 Stariji firmware bez podrške za dijelove dobiva HTTP 422 za rute s više od 512 točaka i može zadržati staru rutu nakon pogreške; ažurirati firmware i provjeriti aktivnu rutu. Prelazak između dijelova namijenjen je simuliranom GPS-u i nije ispitan na fizičkom ESP32-u niti implementiran za stvarni GPS.
 
-`DeviationDetector` računa najkraću udaljenost do segmenata trenutačnog dijela i stranu odstupanja gledano u smjeru kretanja. Mrtva zona iznosi najmanje 5 metara, odnosno više ako je GPS prijavio veću neizvjesnost. `GpsFilter` koristi eksponencijalno zaglađivanje s faktorom 0,35 i odbacuje nevaljane točke te točke s točnošću lošijom od 100 metara.
+`DeviationDetector` računa najkraću udaljenost do segmenata trenutačnog dijela i stranu odstupanja gledano u smjeru rute. Mrtva zona iznosi najmanje 5 metara, odnosno više ako je GPS prijavio veću neizvjesnost. `GpsFilter` koristi eksponencijalno zaglađivanje s faktorom 0,35 i odbacuje nevaljane točke te točke s točnošću lošijom od 100 metara. Odbijena točka, pogreška izračuna ili promjena rute poništavaju prethodno navigacijsko odstupanje i filtar; nova smjernica zahtijeva valjano očitanje. Glasovne potvrde su zasebne od navigacijskih vibracija.
+
+Ovo ne rješava potpuni izostanak novih očitanja: nema vremenskog isteka starog GPS-a, a blokirana glavna petlja može odgoditi obradu i ažuriranje motora. Potrebna je zasebna zaštita od zastarjelih podataka i provjera s fizičkim GPS-om i motorima; uređaj nije sigurno navigacijsko pomagalo.
 
 Backend testovi rute i aktivne sesije pokreću se iz korijena repozitorija naredbom `TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integration.test.js`; geometrija rute ima i testove koji ne trebaju bazu.
 
@@ -75,7 +77,7 @@ Host testovi navigacije pokreću se iz direktorija `SmartStick-Firmware/`:
 
 ```sh
 c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
-  src/gps/GpsFilter.cpp src/navigation/RouteManager.cpp \
+  src/gps/GpsFilter.cpp src/navigation/RouteManager.cpp src/motors/VibrationManager.cpp \
   src/navigation/DeviationDetector.cpp test/host/test_navigation.cpp \
   -o /tmp/smartstick_navigation_test
 /tmp/smartstick_navigation_test

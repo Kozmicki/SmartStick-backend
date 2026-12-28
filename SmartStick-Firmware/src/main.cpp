@@ -16,14 +16,13 @@
 #include "audio/I2sMicrophone.h"
 #include "audio/VoiceButton.h"
 #include "audio/VoiceCommand.h"
-#include "gps/GpsFilter.h"
 #include "gps/GPSManager.h"
 #include "gps/GPSSimulator.h"
 #include "identity/DeviceIdentity.h"
 #include "motors/MotorOutput.h"
 #include "motors/VibrationManager.h"
 #include "motors/VoiceFeedbackCoordinator.h"
-#include "navigation/DeviationDetector.h"
+#include "navigation/NavigationState.h"
 #include "navigation/RouteManager.h"
 #include "network/BackendClient.h"
 #include "network/NetworkManager.h"
@@ -44,10 +43,9 @@ smartstick::gps::GPSSimulator gpsSimulator(
     smartstick::config::kGpsSimulationAccuracyMeters);
 smartstick::gps::GPSManager gpsManager(gpsSimulator);
 smartstick::telemetry::LatestLocation latestLocation;
-smartstick::gps::GpsFilter gpsFilter(
+smartstick::navigation::NavigationState navigationState(
     smartstick::config::kGpsFilterSmoothingFactor,
-    smartstick::config::kGpsFilterMaximumAccuracyMeters);
-smartstick::navigation::DeviationDetector deviationDetector(
+    smartstick::config::kGpsFilterMaximumAccuracyMeters,
     smartstick::config::kRouteDeviationDeadZoneMeters);
 smartstick::motors::SimulatedMotorOutput simulatedMotorOutput;
 smartstick::motors::PwmMotorOutput pwmMotorOutput(
@@ -351,9 +349,15 @@ void loop() {
     }
   }
 
+  bool navigationInvalidated = false;
   if (gpsSimulationStarted) {
     if (lastSimulationRouteRevision != routeManager.revision()) {
       lastSimulationRouteRevision = routeManager.revision();
+      navigationState.synchronizeRoute(routeManager);
+      deviationWasReported = false;
+      lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
+      vibrationDeviation = smartstick::navigation::DeviationSide::OnRoute;
+      navigationInvalidated = true;
       if (routeManager.hasActiveRoute()) {
         gpsSimulationCompletionLogged = false;
       }
@@ -367,43 +371,59 @@ void loop() {
             !routeManager.hasNextPage();
       }
       latestLocation.update(fix);
-      smartstick::gps::GpsFix filteredFix = {};
-      if (gpsFilter.update(fix, filteredFix) && routeManager.hasActiveRoute()) {
-        smartstick::navigation::DeviationResult deviation = {};
-        if (deviationDetector.evaluate(filteredFix, routeManager, deviation)) {
-          if (deviation.outsideDeadZone) {
-            const bool sideChanged = deviation.side != lastDeviationSide;
-            if (!deviationWasReported || sideChanged ||
-                now - lastDeviationLogAt >= smartstick::config::kStatusIntervalMs) {
-              const char* side = deviation.side == smartstick::navigation::DeviationSide::Left
-                  ? "lijevo"
-                  : deviation.side == smartstick::navigation::DeviationSide::Right
-                      ? "desno"
-                      : "nepoznata strana";
-              const char* source = fix.source == smartstick::gps::GpsFixSource::Simulation
-                  ? "SIMULACIJA GPS"
-                  : "GPS";
-              char deviationLine[128];
-              snprintf(deviationLine, sizeof(deviationLine),
-                  "%s: odstupanje od aktivne rute %.1f m, %s.",
-                  source, deviation.distanceMeters, side);
-              smartstick::logging::warning(deviationLine);
-              lastDeviationLogAt = now;
-            }
-            deviationWasReported = true;
-            lastDeviationSide = deviation.side;
-          } else if (deviationWasReported) {
-            smartstick::logging::info("Lokacija se vratila unutar mrtve zone rute.");
-            deviationWasReported = false;
-            lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
+      if (navigationState.update(fix, routeManager)) {
+        const smartstick::navigation::DeviationResult& deviation = navigationState.result();
+        if (deviation.outsideDeadZone) {
+          const bool sideChanged = deviation.side != lastDeviationSide;
+          if (!deviationWasReported || sideChanged ||
+              now - lastDeviationLogAt >= smartstick::config::kStatusIntervalMs) {
+            const char* side = deviation.side == smartstick::navigation::DeviationSide::Left
+                ? "lijevo"
+                : deviation.side == smartstick::navigation::DeviationSide::Right
+                    ? "desno"
+                    : "nepoznata strana";
+            const char* source = fix.source == smartstick::gps::GpsFixSource::Simulation
+                ? "SIMULACIJA GPS"
+                : "GPS";
+            char deviationLine[128];
+            snprintf(deviationLine, sizeof(deviationLine),
+                "%s: odstupanje od aktivne rute %.1f m, %s.",
+                source, deviation.distanceMeters, side);
+            smartstick::logging::warning(deviationLine);
+            lastDeviationLogAt = now;
           }
+          deviationWasReported = true;
+          lastDeviationSide = deviation.side;
+        } else if (deviationWasReported) {
+          smartstick::logging::info("Lokacija se vratila unutar mrtve zone rute.");
+          deviationWasReported = false;
+          lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
         }
-      } else if (!routeManager.hasActiveRoute()) {
+      } else {
+        if (routeManager.hasActiveRoute()) {
+          smartstick::logging::warning(
+              "GPS ili ruta nisu valjani; prethodno navigacijsko odstupanje je poništeno.");
+        }
         deviationWasReported = false;
         lastDeviationSide = smartstick::navigation::DeviationSide::OnRoute;
+        vibrationDeviation = smartstick::navigation::DeviationSide::OnRoute;
+        navigationInvalidated = true;
       }
 
     }
+  }
+
+  if (navigationInvalidated && !deviationWasReported && vibrationReady &&
+      !voiceVibrationTaskCreated &&
+      !vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
+                               false, static_cast<uint32_t>(now))) {
+    smartstick::logging::error(
+        "Nije moguće zaustaviti navigacijske vibracije; pokušavam ponovno.");
+    if (!vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
+                                 false, static_cast<uint32_t>(now))) {
+      smartstick::logging::error("Vibro izlaze nije moguće zaustaviti.");
+    }
+    vibrationReady = false;
   }
 
   smartstick::gps::GpsFix sentFix = {};
@@ -464,9 +484,7 @@ void loop() {
         ? lastDeviationSide
         : smartstick::navigation::DeviationSide::OnRoute;
     if (voiceVibrationTaskCreated) {
-      vibrationDeviation = activeDeviation
-          ? vibrationSide
-          : smartstick::navigation::DeviationSide::OnRoute;
+      vibrationDeviation = vibrationSide;
     } else if (!vibrationManager.update(vibrationSide, activeDeviation,
                                         static_cast<uint32_t>(now))) {
       if (!vibrationErrorReported) {
@@ -474,8 +492,10 @@ void loop() {
             "Neuspjelo upravljanje vibro motorima; pokušavam zaustaviti izlaze.");
         vibrationErrorReported = true;
       }
-      vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
-                              false, static_cast<uint32_t>(now));
+      if (!vibrationManager.update(smartstick::navigation::DeviationSide::OnRoute,
+                                   false, static_cast<uint32_t>(now))) {
+        smartstick::logging::error("Vibro izlaze nije moguće zaustaviti.");
+      }
       vibrationReady = false;
     }
   }

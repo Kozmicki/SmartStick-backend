@@ -1,5 +1,7 @@
 #include "gps/GpsFilter.h"
+#include "motors/VibrationManager.h"
 #include "navigation/DeviationDetector.h"
+#include "navigation/NavigationState.h"
 #include "navigation/RouteManager.h"
 
 #include <cassert>
@@ -21,6 +23,18 @@ smartstick::gps::GpsFix makeFix(double latitude, double longitude, double accura
   return fix;
 }
 
+class FakeMotorOutput : public smartstick::motors::MotorOutput {
+ public:
+  bool begin() override { return true; }
+  bool write(uint8_t leftDuty, uint8_t rightDuty) override {
+    left = leftDuty;
+    right = rightDuty;
+    return true;
+  }
+  uint8_t left = 0;
+  uint8_t right = 0;
+};
+
 }
 
 int main() {
@@ -29,6 +43,7 @@ int main() {
   using smartstick::navigation::DeviationDetector;
   using smartstick::navigation::DeviationResult;
   using smartstick::navigation::DeviationSide;
+  using smartstick::navigation::NavigationState;
   using smartstick::navigation::RouteManager;
   using smartstick::navigation::RoutePoint;
 
@@ -83,6 +98,44 @@ int main() {
   assert(!result.outsideDeadZone);
   assert(std::fabs(result.deadZoneMeters - 25.0) < 0.001);
   assert(!detector.evaluate(leftOfRoute, RouteManager(), result));
+
+  NavigationState navigation(0.5, 100.0, 5.0);
+  FakeMotorOutput motorOutput;
+  smartstick::motors::VibrationManager vibration(motorOutput);
+  assert(vibration.begin());
+  assert(navigation.update(leftOfRoute, routeManager));
+  assert(vibration.update(navigation.result().side,
+                          navigation.result().outsideDeadZone, 0));
+  assert(motorOutput.left > 0 && motorOutput.right == 0);
+  assert(!navigation.synchronizeRoute(routeManager));
+  assert(navigation.result().side == DeviationSide::Left);
+  assert(!navigation.update(makeFix(43.0005, 16.9998, 101.0), routeManager));
+  assert(!navigation.result().outsideDeadZone);
+  assert(navigation.result().side == DeviationSide::OnRoute);
+  assert(vibration.update(navigation.result().side,
+                          navigation.result().outsideDeadZone, 10));
+  assert(motorOutput.left == 0 && motorOutput.right == 0);
+  assert(navigation.update(rightOfRoute, routeManager));
+  assert(navigation.result().side == DeviationSide::Right);
+  assert(vibration.update(navigation.result().side,
+                          navigation.result().outsideDeadZone, 20));
+  assert(motorOutput.left == 0 && motorOutput.right > 0);
+  assert(routeManager.setActiveRoute("fedcba9876543210fedcba98", northboundRoute, 2));
+  assert(navigation.synchronizeRoute(routeManager));
+  assert(!navigation.result().outsideDeadZone);
+  assert(vibration.update(navigation.result().side,
+                          navigation.result().outsideDeadZone, 30));
+  assert(motorOutput.left == 0 && motorOutput.right == 0);
+  assert(navigation.update(leftOfRoute, routeManager));
+  assert(navigation.result().side == DeviationSide::Left);
+  routeManager.clear();
+  assert(navigation.synchronizeRoute(routeManager));
+  assert(!navigation.update(leftOfRoute, routeManager));
+  assert(!navigation.result().outsideDeadZone);
+  assert(routeManager.setActiveRoute(sessionId, northboundRoute, 2));
+  NavigationState invalidDetector(0.5, 100.0, NAN);
+  assert(!invalidDetector.update(leftOfRoute, routeManager));
+  assert(!invalidDetector.result().outsideDeadZone);
 
   GpsFilter filter(0.5, 100.0);
   GpsFix filtered = {};
