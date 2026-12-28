@@ -25,11 +25,11 @@
 namespace {
 
 smartstick::identity::DeviceIdentity deviceIdentity;
+smartstick::navigation::RouteManager routeManager;
 smartstick::gps::GPSSimulator gpsSimulator(
+    routeManager,
     smartstick::config::kGpsSimulationStartLatitude,
     smartstick::config::kGpsSimulationStartLongitude,
-    smartstick::config::kGpsSimulationEndLatitude,
-    smartstick::config::kGpsSimulationEndLongitude,
     smartstick::config::kGpsSimulationStepMeters,
     smartstick::config::kGpsSimulationIntervalMs,
     smartstick::config::kGpsSimulationAccuracyMeters);
@@ -37,7 +37,6 @@ smartstick::gps::GPSManager gpsManager(gpsSimulator);
 smartstick::gps::GpsFilter gpsFilter(
     smartstick::config::kGpsFilterSmoothingFactor,
     smartstick::config::kGpsFilterMaximumAccuracyMeters);
-smartstick::navigation::RouteManager routeManager;
 smartstick::navigation::DeviationDetector deviationDetector(
     smartstick::config::kRouteDeviationDeadZoneMeters);
 smartstick::motors::SimulatedMotorOutput simulatedMotorOutput;
@@ -132,6 +131,7 @@ void loop() {
   static bool backendCheckAttempted = false;
   static bool routeFetchAttempted = false;
   static bool vibrationErrorReported = false;
+  static uint32_t lastSimulationRouteRevision = 0;
   static unsigned long lastDeviationLogAt = 0;
   static bool deviationWasReported = false;
   static smartstick::navigation::DeviationSide lastDeviationSide =
@@ -165,13 +165,19 @@ void loop() {
     gpsSimulationStartAttempted = true;
     gpsSimulationStarted = gpsManager.begin();
     if (gpsSimulationStarted) {
-      smartstick::logging::info("GPS simulacija Ploče–Vladimira Nazora 43 je pokrenuta.");
+      smartstick::logging::info("GPS simulacija prati aktivnu pješačku rutu.");
     } else {
       smartstick::logging::error("GPS simulaciju nije moguće pokrenuti.");
     }
   }
 
   if (backendConnected && gpsSimulationStarted) {
+    if (lastSimulationRouteRevision != routeManager.revision()) {
+      lastSimulationRouteRevision = routeManager.revision();
+      if (routeManager.hasActiveRoute()) {
+        gpsSimulationCompletionLogged = false;
+      }
+    }
     smartstick::gps::GpsFix fix = {};
     if (gpsManager.poll(fix)) {
       smartstick::gps::GpsFix filteredFix = {};

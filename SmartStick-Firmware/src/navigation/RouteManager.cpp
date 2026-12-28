@@ -31,7 +31,7 @@ bool validPoint(const smartstick::navigation::RoutePoint& point) {
 namespace smartstick {
 namespace navigation {
 
-RouteManager::RouteManager() : sessionId_(), points_(), pointCount_(0) {}
+RouteManager::RouteManager() : sessionId_(), points_(), pointCount_(0), revision_(0) {}
 
 bool RouteManager::setActiveRoute(const char* sessionId, const RoutePoint* points,
                                   size_t pointCount) {
@@ -45,20 +45,34 @@ bool RouteManager::setActiveRoute(const char* sessionId, const RoutePoint* point
     }
   }
 
+  bool unchanged = pointCount == pointCount_ && std::strcmp(sessionId, sessionId_) == 0;
+  for (size_t index = 0; unchanged && index < pointCount; ++index) {
+    unchanged = points_[index].latitude == points[index].latitude &&
+        points_[index].longitude == points[index].longitude;
+  }
+  if (unchanged) {
+    return true;
+  }
+
   clear();
   std::memcpy(points_, points, pointCount * sizeof(RoutePoint));
   std::memcpy(sessionId_, sessionId, 24);
   sessionId_[24] = '\0';
   pointCount_ = pointCount;
+  ++revision_;
   return true;
 }
 
 void RouteManager::clear() {
+  const bool hadRoute = pointCount_ != 0;
   for (size_t index = 0; index < pointCount_; ++index) {
     points_[index] = {0.0, 0.0};
   }
   sessionId_[0] = '\0';
   pointCount_ = 0;
+  if (hadRoute) {
+    ++revision_;
+  }
 }
 
 bool RouteManager::hasActiveRoute() const {
@@ -75,6 +89,10 @@ size_t RouteManager::pointCount() const {
 
 const RoutePoint* RouteManager::pointAt(size_t index) const {
   return index < pointCount_ ? &points_[index] : nullptr;
+}
+
+uint32_t RouteManager::revision() const {
+  return revision_;
 }
 
 }

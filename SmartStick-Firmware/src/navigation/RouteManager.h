@@ -2,6 +2,7 @@
 #define SMARTSTICK_ROUTE_MANAGER_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 namespace smartstick {
 namespace navigation {
@@ -23,11 +24,13 @@ class RouteManager {
   const char* sessionId() const;
   size_t pointCount() const;
   const RoutePoint* pointAt(size_t index) const;
+  uint32_t revision() const;
 
  private:
   char sessionId_[25];
   RoutePoint points_[kMaxRoutePoints];
   size_t pointCount_;
+  uint32_t revision_;
 };
 
 }

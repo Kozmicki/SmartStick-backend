@@ -41,15 +41,16 @@ GPIO vrijednosti u `include/pins.h` su `-1`, što znači da pinovi nisu odabrani
 
 ## Faza 4 – GPS simulacija i telemetrija
 
-`GPSManager` upravlja izvorom lokacije, a `GPSSimulator` generira sintetičke točke duž ravne geodetske linije od autobusnog kolodvora u Pločama do ranije korištene demo koordinate u Ulici Vladimira Nazora 43. Simulacija počinje tek nakon uspješne provjere uređaja na backendu, šalje početnu točku odmah te zatim napreduje 15 metara svake sekunde. Točnost simulacije je 5 metara. Ovo nije cestovna navigacijska ruta i ne koristi fizički GPS prijamnik.
+`GPSManager` upravlja izvorom lokacije. Nakon uspješne provjere backenda `GPSSimulator` čeka aktivnu pješačku rutu i slijedi njezine točke, uključujući skretanja, ciljnom brzinom 15 m/s. Bez aktivne rute ostaje na autobusnom kolodvoru u Pločama ili posljednjoj simuliranoj lokaciji; nakon dolaska ostaje na odredištu. Dok miruje, lokaciju ponavlja svakih 30 sekundi. Simulirana točnost je 5 metara; uređaj ne koristi fizički GPS prijamnik. Kvaliteta trase ovisi o dostupnoj karti i navigacijskom servisu.
 
 Svaka točka šalje se na `POST /api/device/telemetry` s `location.source: "simulation"`. Backend sprema takve zapise s `simulationKind: "firmware_gps"` i objavljuje ih kao simulirane lokacije, ali ne pokreće navigacijske obavijesti o polasku ili dolasku. Time su sintetičke koordinate odvojene od stvarne lokacije uređaja i od aplikacijskih simulacija.
 
-Host GPS test provjerava početnu i završnu koordinatu, razmak između koraka, brzinu, oznaku izvora, vremenski interval i odbijanje nevaljanih konfiguracija. Pokrenuti iz direktorija `SmartStick-Firmware/`:
+Host GPS test provjerava praćenje skretanja, promjenu rute, zaustavljanje na odredištu, brzinu i odbijanje nevaljanih konfiguracija. Pokrenuti iz direktorija `SmartStick-Firmware/`:
 
 ```sh
 c++ -std=c++11 -Wall -Wextra -Werror -I include -I src \
-  src/gps/GPSSimulator.cpp test/host/test_gps_simulator.cpp \
+  src/gps/GPSSimulator.cpp src/navigation/RouteManager.cpp \
+  test/host/test_gps_simulator.cpp \
   -o /tmp/smartstick_gps_simulator_test
 /tmp/smartstick_gps_simulator_test
 ```

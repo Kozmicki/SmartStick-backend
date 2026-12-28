@@ -4,14 +4,14 @@
 #include <stdint.h>
 
 #include "gps/GpsFix.h"
+#include "navigation/RouteManager.h"
 
 namespace smartstick {
 namespace gps {
 
 class GPSSimulator {
  public:
-  GPSSimulator(double startLatitude, double startLongitude,
-               double endLatitude, double endLongitude,
+  GPSSimulator(const navigation::RouteManager& route, double startLatitude, double startLongitude,
                double stepMeters, uint32_t intervalMs,
                double accuracyMeters);
 
@@ -20,18 +20,17 @@ class GPSSimulator {
   bool isFinished() const;
 
  private:
+  const navigation::RouteManager& route_;
   double startLatitude_;
   double startLongitude_;
-  double endLatitude_;
-  double endLongitude_;
   double stepMeters_;
   uint32_t intervalMs_;
   double accuracyMeters_;
-  double distanceMeters_;
-  double initialBearingRadians_;
-  double progressMeters_;
-  double lastProgressMeters_;
-  uint32_t startedAtMs_;
+  double latitude_;
+  double longitude_;
+  double segmentProgressMeters_;
+  size_t segmentIndex_;
+  uint32_t routeRevision_;
   uint32_t lastFixAtMs_;
   bool initialized_;
   bool firstFixPending_;

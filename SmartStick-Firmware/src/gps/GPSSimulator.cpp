@@ -9,6 +9,9 @@ const double kEarthRadiusMeters = 6371000.0;
 const double kDegreesToRadians = 0.017453292519943295;
 const double kRadiansToDegrees = 57.29577951308232;
 const double kPi = 3.14159265358979323846;
+const uint32_t kIdleIntervalMs = 30000;
+const uint32_t kMinimumFixIntervalMs = 100;
+const double kMinimumSegmentMeters = 0.001;
 
 bool validCoordinate(double latitude, double longitude) {
   return std::isfinite(latitude) && std::isfinite(longitude) &&
@@ -73,22 +76,21 @@ void coordinateAtDistance(double startLatitude, double startLongitude,
 namespace smartstick {
 namespace gps {
 
-GPSSimulator::GPSSimulator(double startLatitude, double startLongitude,
-                           double endLatitude, double endLongitude,
+GPSSimulator::GPSSimulator(const navigation::RouteManager& route,
+                           double startLatitude, double startLongitude,
                            double stepMeters, uint32_t intervalMs,
                            double accuracyMeters)
-    : startLatitude_(startLatitude),
+    : route_(route),
+      startLatitude_(startLatitude),
       startLongitude_(startLongitude),
-      endLatitude_(endLatitude),
-      endLongitude_(endLongitude),
       stepMeters_(stepMeters),
       intervalMs_(intervalMs),
       accuracyMeters_(accuracyMeters),
-      distanceMeters_(0.0),
-      initialBearingRadians_(0.0),
-      progressMeters_(0.0),
-      lastProgressMeters_(0.0),
-      startedAtMs_(0),
+      latitude_(startLatitude),
+      longitude_(startLongitude),
+      segmentProgressMeters_(0.0),
+      segmentIndex_(1),
+      routeRevision_(0),
       lastFixAtMs_(0),
       initialized_(false),
       firstFixPending_(true),
@@ -98,71 +100,105 @@ bool GPSSimulator::begin(uint32_t nowMs) {
   initialized_ = false;
   finished_ = false;
   firstFixPending_ = true;
-  progressMeters_ = 0.0;
-  lastProgressMeters_ = 0.0;
+  latitude_ = startLatitude_;
+  longitude_ = startLongitude_;
+  segmentProgressMeters_ = 0.0;
+  segmentIndex_ = 1;
 
   if (!validCoordinate(startLatitude_, startLongitude_) ||
-      !validCoordinate(endLatitude_, endLongitude_) ||
       !std::isfinite(stepMeters_) || stepMeters_ <= 0.0 ||
       intervalMs_ == 0 ||
       !std::isfinite(accuracyMeters_) || accuracyMeters_ < 0.0) {
     return false;
   }
 
-  distanceMeters_ = distanceBetween(
-      startLatitude_, startLongitude_, endLatitude_, endLongitude_);
-  if (!std::isfinite(distanceMeters_) || distanceMeters_ <= 0.001) {
-    return false;
+  routeRevision_ = route_.revision();
+  if (route_.hasActiveRoute()) {
+    latitude_ = route_.pointAt(0)->latitude;
+    longitude_ = route_.pointAt(0)->longitude;
   }
-
-  initialBearingRadians_ = initialBearing(
-      startLatitude_, startLongitude_, endLatitude_, endLongitude_);
-  startedAtMs_ = nowMs;
   lastFixAtMs_ = nowMs;
   initialized_ = true;
   return true;
 }
 
 bool GPSSimulator::nextFix(uint32_t nowMs, GpsFix& fix) {
-  if (!initialized_ || finished_) {
+  if (!initialized_) {
     return false;
   }
 
-  const bool firstFix = firstFixPending_;
+  if (routeRevision_ != route_.revision()) {
+    routeRevision_ = route_.revision();
+    segmentIndex_ = 1;
+    segmentProgressMeters_ = 0.0;
+    if (route_.hasActiveRoute()) {
+      latitude_ = route_.pointAt(0)->latitude;
+      longitude_ = route_.pointAt(0)->longitude;
+      firstFixPending_ = true;
+      finished_ = false;
+    }
+  }
+
   double speedMetersPerSecond = 0.0;
-  if (firstFix) {
-    progressMeters_ = 0.0;
+  double headingDegrees = 0.0;
+  if (firstFixPending_) {
     firstFixPending_ = false;
-  } else {
-    const uint32_t sinceLastFix = nowMs - lastFixAtMs_;
-    if (sinceLastFix < intervalMs_) {
+  } else if (!route_.hasActiveRoute() || finished_) {
+    if (nowMs - lastFixAtMs_ < kIdleIntervalMs) {
       return false;
     }
+  } else {
+    const uint32_t sinceLastFix = nowMs - lastFixAtMs_;
+    while (segmentIndex_ < route_.pointCount()) {
+      const navigation::RoutePoint* from = route_.pointAt(segmentIndex_ - 1);
+      const navigation::RoutePoint* to = route_.pointAt(segmentIndex_);
+      const double segmentLength = distanceBetween(
+          from->latitude, from->longitude, to->latitude, to->longitude);
+      if (segmentLength <= kMinimumSegmentMeters) {
+        latitude_ = to->latitude;
+        longitude_ = to->longitude;
+        ++segmentIndex_;
+        segmentProgressMeters_ = 0.0;
+        continue;
+      }
 
-    const uint32_t elapsedIntervals = (nowMs - startedAtMs_) / intervalMs_;
-    progressMeters_ = std::min(
-        distanceMeters_, static_cast<double>(elapsedIntervals) * stepMeters_);
-    speedMetersPerSecond = sinceLastFix == 0
-        ? 0.0
-        : (progressMeters_ - lastProgressMeters_) * 1000.0 / sinceLastFix;
+      const double distance = std::min(
+          stepMeters_, segmentLength - segmentProgressMeters_);
+      const uint32_t waitMs = std::max(kMinimumFixIntervalMs,
+          static_cast<uint32_t>(std::ceil(distance * intervalMs_ / stepMeters_)));
+      if (sinceLastFix < waitMs) {
+        return false;
+      }
+      const double bearing = initialBearing(
+          from->latitude, from->longitude, to->latitude, to->longitude);
+      segmentProgressMeters_ += distance;
+      if (segmentProgressMeters_ >= segmentLength) {
+        latitude_ = to->latitude;
+        longitude_ = to->longitude;
+        ++segmentIndex_;
+        segmentProgressMeters_ = 0.0;
+      } else {
+        coordinateAtDistance(from->latitude, from->longitude, bearing,
+                             segmentProgressMeters_, latitude_, longitude_);
+      }
+      speedMetersPerSecond = distance * 1000.0 / sinceLastFix;
+      headingDegrees = bearing * kRadiansToDegrees;
+      if (headingDegrees < 0.0) {
+        headingDegrees += 360.0;
+      }
+      break;
+    }
+    finished_ = segmentIndex_ >= route_.pointCount();
   }
 
-  coordinateAtDistance(
-      startLatitude_, startLongitude_, initialBearingRadians_, progressMeters_,
-      fix.latitude, fix.longitude);
+  fix.latitude = latitude_;
+  fix.longitude = longitude_;
   fix.accuracyMeters = accuracyMeters_;
   fix.speedMetersPerSecond = speedMetersPerSecond;
-  fix.headingDegrees = initialBearingRadians_ * kRadiansToDegrees;
-  if (fix.headingDegrees < 0.0) {
-    fix.headingDegrees += 360.0;
-  }
+  fix.headingDegrees = headingDegrees;
   fix.source = GpsFixSource::Simulation;
 
   lastFixAtMs_ = nowMs;
-  lastProgressMeters_ = progressMeters_;
-  if (progressMeters_ >= distanceMeters_) {
-    finished_ = true;
-  }
   return true;
 }
 
