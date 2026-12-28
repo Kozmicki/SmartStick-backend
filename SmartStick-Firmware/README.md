@@ -43,7 +43,7 @@ GPIO vrijednosti u `include/pins.h` su `-1`, što znači da pinovi nisu odabrani
 
 `GPSManager` upravlja izvorom lokacije. Nakon uspješne provjere backenda `GPSSimulator` čeka aktivnu pješačku rutu i slijedi njezine točke, uključujući skretanja, ciljnom brzinom 15 m/s. Bez aktivne rute ostaje na autobusnom kolodvoru u Pločama ili posljednjoj simuliranoj lokaciji; nakon dolaska ostaje na odredištu. Dok miruje, lokaciju ponavlja svakih 30 sekundi. Simulirana točnost je 5 metara; uređaj ne koristi fizički GPS prijamnik. Kvaliteta trase ovisi o dostupnoj karti i navigacijskom servisu.
 
-Svaka točka šalje se na `POST /api/device/telemetry` s `location.source: "simulation"`. Backend sprema takve zapise s `simulationKind: "firmware_gps"` i objavljuje ih kao simulirane lokacije, ali ne pokreće navigacijske obavijesti o polasku ili dolasku. Time su sintetičke koordinate odvojene od stvarne lokacije uređaja i od aplikacijskih simulacija.
+Svaka točka šalje se na `POST /api/device/telemetry` s `location.source: "simulation"`. Backend sprema takve zapise s `simulationKind: "firmware_gps"` i objavljuje ih kao simulirane lokacije. Na početku i na kraju aktivne rute šalje obavijesti označene kao simulacija, a sesiju završava tek na odredišnoj koordinati. Ako se kraj rute navigacijskog servisa razlikuje od odabrane adrese, posljednji spoj do adrese je ravna crta, a ne provjerena pješačka trasa.
 
 Host GPS test provjerava praćenje skretanja, promjenu rute, zaustavljanje na odredištu, brzinu i odbijanje nevaljanih konfiguracija. Pokrenuti iz direktorija `SmartStick-Firmware/`:
 

@@ -70,8 +70,7 @@ function validRoute(route) {
     route.calculatedAt instanceof Date && Number.isFinite(route.calculatedAt.getTime());
 }
 
-function simplifyRouteForDevice(route) {
-  const maxPoints = 512;
+function simplifyRouteForDevice(route, maxPoints = 512) {
   if (route.points.length <= maxPoints) return route;
 
   function simplify(toleranceMeters) {

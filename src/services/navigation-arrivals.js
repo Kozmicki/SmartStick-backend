@@ -9,6 +9,7 @@ const ARRIVAL_RADIUS_METERS = 50;
 const DEPARTURE_DISTANCE_METERS = 20;
 const ROUTE_CORRIDOR_METERS = 40;
 const EARTH_RADIUS_METERS = 6371000;
+const FIRMWARE_COORDINATE_ROUNDING_TOLERANCE = 0.000000051;
 
 function distanceMeters(from, to) {
   const fromLatitude = from.latitude * Math.PI / 180;
@@ -44,7 +45,7 @@ function routeDescription(device, person, session) {
   return `Uređaj ${device.deviceId} (serijski broj ${device.serialNumber}); osoba ${person.name} ${person.surname}; ruta ${origin} → ${session.destination.label}.`;
 }
 
-async function checkNavigationDepartures(location, realtime) {
+async function checkNavigationDepartures(location, realtime, sessionId) {
   if (!location?.personId || !location.deviceId ||
       !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude)) {
     throw new Error('Zapis lokacije nije valjan za provjeru polaska.');
@@ -52,6 +53,7 @@ async function checkNavigationDepartures(location, realtime) {
 
   const now = new Date();
   const sessions = await NavigationSession.find({
+    ...(sessionId ? { _id: sessionId } : {}),
     personId: location.personId,
     status: 'planned',
     expiresAt: { $gt: now },
@@ -63,7 +65,8 @@ async function checkNavigationDepartures(location, realtime) {
   let context;
   let departureCount = 0;
   for (const session of sessions) {
-    if (distanceMeters(session.origin.point, location) < DEPARTURE_DISTANCE_METERS) continue;
+    if (location.simulationKind !== 'firmware_gps' &&
+        distanceMeters(session.origin.point, location) < DEPARTURE_DISTANCE_METERS) continue;
 
     const routePoints = [session.origin.point, ...session.route.points, session.destination.point];
     let onRoute = false;
@@ -93,7 +96,9 @@ async function checkNavigationDepartures(location, realtime) {
           deviceId: location.deviceId,
           sourceEventId,
           type: 'navigation_departure',
-          title: 'Uređaj je krenuo prema odredištu',
+          title: location.simulationKind === 'firmware_gps'
+            ? 'SIMULACIJA: Uređaj je krenuo prema odredištu'
+            : 'Uređaj je krenuo prema odredištu',
           message: routeDescription(context.device, context.person, session)
         });
       } catch (error) {
@@ -117,7 +122,7 @@ async function checkNavigationDepartures(location, realtime) {
   return departureCount;
 }
 
-async function checkNavigationArrivals(location, realtime) {
+async function checkNavigationArrivals(location, realtime, sessionId) {
   if (!location?.personId || !location.deviceId ||
       !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude)) {
     throw new Error('Zapis lokacije nije valjan za provjeru dolaska.');
@@ -125,6 +130,7 @@ async function checkNavigationArrivals(location, realtime) {
 
   const now = new Date();
   const sessions = await NavigationSession.find({
+    ...(sessionId ? { _id: sessionId } : {}),
     personId: location.personId,
     status: 'planned',
     expiresAt: { $gt: now },
@@ -135,7 +141,10 @@ async function checkNavigationArrivals(location, realtime) {
   let context;
   let completedCount = 0;
   for (const session of sessions) {
-    if (distanceMeters(location, session.destination.point) > ARRIVAL_RADIUS_METERS) continue;
+    if (location.simulationKind === 'firmware_gps') {
+      if (Math.abs(location.latitude - session.destination.point.latitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE ||
+          Math.abs(location.longitude - session.destination.point.longitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE) continue;
+    } else if (distanceMeters(location, session.destination.point) > ARRIVAL_RADIUS_METERS) continue;
 
     const sourceEventId = `navigation-arrival:${session._id}`;
     context ||= await getNotificationContext(location);
@@ -156,7 +165,9 @@ async function checkNavigationArrivals(location, realtime) {
             deviceId: location.deviceId,
             sourceEventId,
             type: 'navigation_arrival',
-            title: 'Uređaj je stigao na odredište',
+            title: location.simulationKind === 'firmware_gps'
+              ? 'SIMULACIJA: Uređaj je stigao na odredište'
+              : 'Uređaj je stigao na odredište',
             message: routeDescription(context.device, context.person, session)
           });
           created = true;

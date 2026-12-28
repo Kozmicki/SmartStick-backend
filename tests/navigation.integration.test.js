@@ -284,8 +284,9 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
     assert.ok(boundedDeviceRoute.session.route.points.length <= 512);
     assert.equal(boundedDeviceRoute.session.route.points[0].latitude,
       denseRouteSession.route.points[0].latitude);
-    assert.equal(boundedDeviceRoute.session.route.points.at(-1).latitude,
+    assert.equal(boundedDeviceRoute.session.route.points.at(-2).latitude,
       denseRouteSession.route.points.at(-1).latitude);
+    assert.deepEqual(boundedDeviceRoute.session.route.points.at(-1), plannedSession.destination.point);
     await NavigationSession.deleteOne({ _id: denseRouteSession._id });
 
     const otherSessionResponse = await request('/api/navigation/sessions', 'POST', otherToken, { personId, destination });

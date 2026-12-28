@@ -119,8 +119,15 @@ function createDeviceTelemetryRouter(realtime) {
         !validRoute(session.route)) {
       return res.status(502).json({ poruka: 'Pohranjena aktivna navigacijska ruta nije valjana.' });
     }
-    const route = simplifyRouteForDevice(session.route);
+    const destination = session.destination.point;
+    const lastPoint = session.route.points.at(-1);
+    const needsDestination = lastPoint.latitude !== destination.latitude ||
+      lastPoint.longitude !== destination.longitude;
+    const route = simplifyRouteForDevice(session.route, needsDestination ? 511 : 512);
     if (!route) return res.status(422).json({ poruka: 'Ruta je previše složena za siguran prijenos na uređaj.' });
+    if (needsDestination) {
+      route.points = [...route.points, { latitude: destination.latitude, longitude: destination.longitude }];
+    }
 
     return res.json({
       session: {
@@ -172,7 +179,18 @@ function createDeviceTelemetryRouter(realtime) {
         timestamp: location.timestamp,
         source: location.source
       });
-      if (sourceFields.source === 'device') {
+      if (sourceFields.simulationKind === 'firmware_gps') {
+        const activeSession = await NavigationSession.findOne({
+          personId: device.assignedPersonId,
+          status: 'planned',
+          expiresAt: { $gt: new Date() },
+          'route.points.0': { $exists: true }
+        }).sort({ createdAt: -1, _id: -1 }).select('_id').lean();
+        if (activeSession) {
+          await checkNavigationDepartures(location, realtime, activeSession._id);
+          await checkNavigationArrivals(location, realtime, activeSession._id);
+        }
+      } else {
         await checkNavigationDepartures(location, realtime);
         await checkNavigationArrivals(location, realtime);
       }
