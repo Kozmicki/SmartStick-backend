@@ -2,6 +2,7 @@ idf_component_register(
   SRCS
     "../src/main.cpp"
     "../src/audio/MicrophoneManager.cpp"
+    "../src/audio/I2sMicrophone.cpp"
     "../src/gps/GPSManager.cpp"
     "../src/gps/GPSSimulator.cpp"
     "../src/gps/GpsFilter.cpp"
@@ -23,6 +24,8 @@ idf_component_register(
     "../src/platform"
   REQUIRES
     bt
+    esp_driver_gpio
+    esp_driver_i2s
     esp_driver_ledc
     esp_event
     esp_http_client

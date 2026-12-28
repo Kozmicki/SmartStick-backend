@@ -263,6 +263,16 @@ Ovlašteni uređaj šalje WAV na `POST /api/device/voice-command`. Backend koris
 
 Backend prepoznaje i konkretni spojeni zapis „Odvedime do …”, koji je opažen pri lokalnoj transkripciji. To ne jamči ispravnu transkripciju ostatka naredbe: bez potvrde korisnika može se dobiti neželjeno odredište. Stvarno snimanje i sigurnu povratnu informaciju tek treba implementirati i testirati nakon odabira mikrofona i aktivacije.
 
+Za planirani INMP441 dodan je zaseban `I2sMicrophone`: može konfigurirati I2S prijem na 16 kHz i pretvarati odabrani kanal u 16-bitne mono uzorke. Modul **nije povezan s glavnom petljom**, nema zadane pinove niti se automatski uključuje. Prije uporabe treba dovršiti provjeru sukoba pinova, aktivaciju tipkom, snimanje i završetak govora, upravljanje memorijom, slanje i vibracijske potvrde. Odabir I2S lijevog ili desnog kanala mora odgovarati ožičenju konkretnog modula. Kompajliranje nije potvrda ispravnosti fizičkog mikrofona ni njegova ožičenja.
+
+Pretvorba kanala može se provjeriti na računalu:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror -I src \
+  test/host/test_i2s_pcm.cpp -o /tmp/smartstick_i2s_pcm_test
+/tmp/smartstick_i2s_pcm_test
+```
+
 Whisper.cpp ostaje isključen po zadanim postavkama. Za stvarno prepoznavanje govora backend mora imati FFmpeg i Whisper.cpp te konfiguriran model (`WHISPER_ENABLED=true`, `WHISPER_MODEL_PATH=...`). Audio i transkript ne spremaju se u bazu; backend koristi privremeni WAV koji briše nakon obrade. HTTP prijenos u sadašnjoj LAN konfiguraciji nije šifriran, zato uređaj povezivati samo na pouzdanu lokalnu mrežu. Fizički mikrofon, stvarni hrvatski govorni uzorak i produkcijski Whisper model nisu testirani.
 
 Host test firmware simulacije pokrenite iz direktorija `SmartStick-Firmware/`, a Node.js testove iz korijena repozitorija:
