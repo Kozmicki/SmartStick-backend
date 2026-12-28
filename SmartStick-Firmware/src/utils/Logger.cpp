@@ -1,10 +1,11 @@
-#include <Arduino.h>
+#include "esp_log.h"
 
 #include "Logger.h"
 
 namespace {
 
 smartstick::logging::LogLevel minimumLevel = smartstick::logging::LogLevel::Info;
+const char kLogTag[] = "SmartStick";
 
 const char* levelName(smartstick::logging::LogLevel level) {
   switch (level) {
@@ -35,10 +36,24 @@ void log(LogLevel level, const char* message) {
     return;
   }
 
-  Serial.print('[');
-  Serial.print(levelName(level));
-  Serial.print("] ");
-  Serial.println(message != nullptr ? message : "(prazna poruka)");
+  const char* text = message != nullptr ? message : "(prazna poruka)";
+  switch (level) {
+    case LogLevel::Error:
+      ESP_LOGE(kLogTag, "[%s] %s", levelName(level), text);
+      break;
+    case LogLevel::Warning:
+      ESP_LOGW(kLogTag, "[%s] %s", levelName(level), text);
+      break;
+    case LogLevel::Info:
+      ESP_LOGI(kLogTag, "[%s] %s", levelName(level), text);
+      break;
+    case LogLevel::Debug:
+      ESP_LOGD(kLogTag, "[%s] %s", levelName(level), text);
+      break;
+    default:
+      ESP_LOGW(kLogTag, "[%s] %s", levelName(level), text);
+      break;
+  }
 }
 
 void error(const char* message) {

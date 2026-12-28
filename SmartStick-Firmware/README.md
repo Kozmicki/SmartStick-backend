@@ -1,6 +1,6 @@
 # SmartStick firmware
 
-Samostalni PlatformIO projekt za razvoj firmwarea na ESP32-WROOM-32. Projekt je odvojen od Node.js izvornog koda u direktoriju `SmartStick-Firmware/`. GPS simulator je implementiran; mikrofon i fizički vibro motori nisu spojeni. Motori su prema zadanim postavkama simulirani.
+Samostalni PlatformIO/ESP-IDF projekt za firmware ESP32-WROOM-32, odvojen od Node.js izvornog koda. Firmware se gradi s ESP-IDF commitom `6b6da3bcfd20af7c58b3285aa05753072ff02615`, koji uključuje PAN/BNEP API. GPS i mikrofon su simulirani; fizički vibro motori nisu spojeni, pa su motori zadano simulirani.
 
 ## Faza 1
 
@@ -8,7 +8,7 @@ Faza 1 postavlja PlatformIO okruženje, osnovnu strukturu, logger i neblokiraju�
 
 ## Faza 2 – identitet uređaja
 
-`DeviceIdentity` generira `deviceId` i `serialNumber` pri prvom pokretanju te ih sprema zajedno u jedan NVS string zapis. Oba imaju točno 32 velika heksadecimalna znaka, počinju s tvorničkim Wi-Fi MAC prefiksom ESP32-WROOM-32, imaju slučajni sufiks i međusobno su različita. MAC prefiks osigurava jedinstvenost među pločicama čak i kada Wi-Fi i Bluetooth nisu uključeni; identifikatori nisu autentifikacijski tokeni.
+`DeviceIdentity` generira `deviceId` i `serialNumber` pri prvom pokretanju te ih sprema zajedno u jedan NVS string zapis. Oba imaju točno 32 velika heksadecimalna znaka, počinju s tvorničkim Wi-Fi MAC prefiksom ESP32-WROOM-32, imaju slučajni sufiks i međusobno su različita. MAC prefiks osigurava jedinstvenost među pločicama čak i kada Wi-Fi i Bluetooth nisu uključeni; identifikatori nisu autentifikacijski tokeni. Vlastita particijska tablica zadržava NVS i OTA podatkovne particije na dosadašnjim pomacima; firmware pri nekompatibilnom NVS-u prekida pokretanje umjesto automatskog brisanja spremljenog identiteta.
 
 Pri pokretanju se spremljeni zapis i oba identifikatora validiraju. Ako su neispravni, uređaj generira i sprema novi par. Pri normalnom ponovnom pokretanju učitava se isti par. Identifikatori se ispisuju u Serial Monitoru; token za backend konfigurira se zasebno i nikad se ne ispisuje.
 
@@ -18,19 +18,22 @@ Host test koristi lažnu NVS pohranu za provjeru formata, različitosti, ponovno
 
 ## Faza 3 – mrežna komunikacija
 
-`NetworkManager` koristi Wi-Fi postaju (STA) te neblokirajuće pokušava primarnu mrežu, a nakon isteka veze i hotspot alternativu. PAN/BNEP nije implementiran: u korištenoj PlatformIO Arduino ESP32 distribuciji postoji Bluetooth Classic/SPP API, ali nije dostupan `esp_pan` API potreban za IP PAN. U ovoj fazi podržani put je Wi-Fi; mobilni hotspot može biti primarni ili rezervni profil.
+`NetworkManager` može koristiti Wi-Fi postaju (STA) ili Bluetooth PANU klijent koji se povezuje na imenovani mobitel s uključenim Bluetooth tetheringom. PAN koristi DHCP preko BNEP-a; Wi-Fi profili ostaju rezervna veza. Bluetooth uređaj i Wi-Fi STA hostname dobivaju naziv `SmartStick` uz prvih šest znakova serijskog broja. Wi-Fi naziv je hostname mrežnog sučelja, a ne SSID pristupne točke.
 
-`BackendClient` provjerava lokalni poslužitelj svakih 30 sekundi putem `GET /api/device/status`. Uspjeh zahtijeva HTTP 200 i valjan Bearer token uređaja; poslužitelj provjerava da je uređaj aktivan i pridružen aktivnoj osobi. Klijent odbija adrese izvan privatnih IPv4 raspona i ne slijedi HTTP preusmjeravanja. Telemetrija još nije slana.
+PlatformIO je konfiguriran na fiksni ESP-IDF commit `6b6da3bcfd20af7c58b3285aa05753072ff02615`; za ručnu instalaciju ESP-IDF-a preuzeti taj commit, pokrenuti `install.sh esp32`, zatim `export.sh`. Build i upload naredbe iz direktorija firmwarea su `pio run` i `pio run -t upload`.
+
+`BackendClient` provjerava lokalni poslužitelj svakih 30 sekundi putem `GET /api/device/status`. Uspjeh zahtijeva HTTP 200 i valjan Bearer token uređaja; poslužitelj provjerava da je uređaj aktivan i pridružen aktivnoj osobi. Klijent odbija adrese izvan privatnih IPv4 raspona i ne slijedi HTTP preusmjeravanja. HTTP zahtjevi koriste ESP-IDF klijent, a JSON odgovori parsiraju se preko upravljane komponente `espressif/cjson`.
 
 Vjerodajnice se ne spremaju u Git. Kopirati `include/secrets.example.h` u ignoriranu datoteku `include/secrets.h` i upisati:
 
 - primarni Wi-Fi SSID i lozinku;
 - po želji SSID i lozinku mobilnog hotspota kao zamjensku mrežu;
+- Bluetooth ime mobitela u `SMARTSTICK_PAN_TARGET_NAME` (uključiti Bluetooth tethering na tom mobitelu);
 - privatnu IPv4 adresu računala na kojem radi backend, port (zadano `3000`) i token uređaja.
 
 Poslužitelj mora biti dostupan uređaju preko lokalne mreže i slušati na toj adresi; za Node.js poslužitelj postaviti `HOST=0.0.0.0` i odgovarajući `PORT`, uz vatrozid koji ograničava pristup na pouzdanu lokalnu mrežu. `localhost` se ne koristi jer bi označavao sam ESP32. U administratorskom sučelju registrirati uređaj s `deviceId` i `serialNumber` ispisanima pri pokretanju, pridružiti ga aktivnoj osobi i sigurno spremiti jednokratno prikazani token u `secrets.h`. Token se nikad ne ispisuje na Serial Monitor.
 
-Ova razvojna veza koristi HTTP na privatnoj LAN adresi, pa Bearer token nije šifriran na aplikacijskom sloju. Koristiti samo na pouzdanoj lokalnoj mreži; ne povezivati preko javnog Wi-Fi-ja. Produkcijski TLS ostaje nužan. USB-serijski adapter je pronađen, ali firmware nije prenesen niti je provjeren stvarni backend spoj; pristupne vjerodajnice i lokalnu IP adresu treba unijeti u lokalnu `secrets.h` datoteku.
+Ova razvojna veza koristi HTTP na privatnoj LAN adresi, pa Bearer token nije šifriran na aplikacijskom sloju. Koristiti samo na pouzdanoj lokalnoj mreži; ne povezivati preko javnog Wi-Fi-ja. Produkcijski TLS ostaje nužan. PAN povezivanje zahtijeva da mobitel oglašava isto Bluetooth ime kao `SMARTSTICK_PAN_TARGET_NAME` i da je Bluetooth tethering uključen.
 
 GPIO vrijednosti u `include/pins.h` su `-1`, što znači da pinovi nisu odabrani. Ne spajati periferiju dok se ne potvrde moduli, ožičenje i ograničenja pločice.
 
@@ -78,8 +81,15 @@ Struktura trenutačne verzije:
 ```text
 SmartStick-Firmware/
 ├── .gitignore
+├── CMakeLists.txt
+├── dependencies.lock
+├── main/
+│   ├── CMakeLists.txt
+│   └── idf_component.yml
 ├── platformio.ini
+├── partitions.csv
 ├── README.md
+├── sdkconfig.defaults
 ├── include/
 │   ├── gps/
 │   │   └── GpsFix.h
@@ -116,8 +126,15 @@ SmartStick-Firmware/
     ├── network/
     │   ├── BackendClient.cpp
     │   ├── BackendClient.h
+    │   ├── BluetoothPanManager.cpp
+    │   ├── BluetoothPanManager.h
     │   ├── NetworkManager.cpp
-    │   └── NetworkManager.h
+    │   ├── NetworkManager.h
+    │   ├── PanNetif.cpp
+    │   └── PanNetif.h
+    ├── platform/
+    │   ├── Preferences.cpp
+    │   └── Preferences.h
     ├── main.cpp
     ├── utils/
         ├── Logger.cpp
@@ -152,16 +169,17 @@ Host test identiteta nalazi se u `test/host/`, a lažne ESP32/NVS API-je koristi
 
 ## Ploča i PlatformIO
 
-Konfiguracija koristi PlatformIO ploču `esp32dev` i Arduino framework. PlatformIO je prepoznaje kao generičku ploču Espressif ESP32 Dev Module (ESP32, 240 MHz, 4 MB flash, 320 KB RAM); to je klasični ESP32 cilj za razvojne pločice s modulom ESP32-WROOM-32, a ne ESP32-S3 ili ESP32-C3.
+Konfiguracija koristi PlatformIO ploču `esp32dev` i ESP-IDF framework. PlatformIO je prepoznaje kao generičku ploču Espressif ESP32 Dev Module (ESP32, 240 MHz, 4 MB flash, 320 KB RAM); to je klasični ESP32 cilj za razvojne pločice s modulom ESP32-WROOM-32, a ne ESP32-S3 ili ESP32-C3.
 
 `platformio.ini` postavlja:
 
 - `platform = espressif32@9.0.0`
 - `board = esp32dev`
-- `framework = arduino`
+- `framework = espidf`
+- `platform_packages` zaključava ESP-IDF na commit `6b6da3bcfd20af7c58b3285aa05753072ff02615`
 - Serial Monitor na 115200 baud
 
-`lib_deps` dodaje ArduinoJson 7.4.2 za parsiranje ograničenog odgovora aktivne rute. Faza 2 koristi ugrađene Arduino-ESP32 `Preferences` (NVS), `esp_read_mac` i `esp_fill_random`; Faze 3–5 koriste ugrađene `WiFi` i `HTTPClient`.
+Faze 2–8 koriste ESP-IDF NVS, Wi-Fi, Bluetooth Classic PAN, esp_http_client i cJSON API-je.
 
 ## Instalacija i testiranje
 
@@ -183,7 +201,17 @@ Za otvaranje Serial Monitora:
 pio device monitor -b 115200
 ```
 
-`pio run -e esp32dev` provjerava kompajliranje firmwarea. Prijenos na pločicu nije potreban za izgradnju i treba ga pokušati samo kada je ESP32-WROOM-32 fizički spojen te je odabran ispravan serijski priključak.
+ESP-IDF se može pokrenuti i izravno: nakon instalacije pinanog commita i alata pokrenuti `export.sh`, zatim iz direktorija firmwarea koristiti:
+
+```sh
+idf.py build
+idf.py -p PORT flash
+idf.py -p PORT monitor
+```
+
+Prvi build preko ESP-IDF Component Managera dohvaća `espressif/cjson`; za to je potrebna internetska veza.
+
+`pio run -e esp32dev` provjerava kompajliranje firmwarea. Prijenos na pločicu nije potreban za izgradnju i treba ga pokušati samo kada je ESP32-WROOM-32 fizički spojen te je odabran ispravan serijski priključak. Ne koristiti naredbu za potpuno brisanje flasha jer se serijski broj i identitet čuvaju u NVS particiji.
 
 Host test GPS simulacije nalazi se u `test/host/test_gps_simulator.cpp`; njegova naredba nalazi se u odjeljku Faza 4.
 
@@ -207,7 +235,7 @@ c++ -std=c++11 -Wall -Wextra -Werror -I include \
 
 Kompajliranje firmwarea i host testiranje ne zamjenjuju provjeru stvarnog NVS-a nakon prekida napajanja. Za to je potrebno spojiti ESP32 i usporediti oba ispisana identifikatora prije i nakon ponovnog pokretanja.
 
-Pri pokretanju Serial Monitor prikazuje poruku o pokretanju, verziju firmwarea, ID-jeve i status mreže na hrvatskom jeziku. Svakih pet sekundi ispisuje se stanje Wi-Fi veze i lokalnog poslužitelja. Poruke loggera imaju razine `GREŠKA`, `UPOZORENJE`, `INFO` i `OTKLANJANJE_POGREŠAKA`; zadana razina je `INFO`, pa se poruke za otklanjanje pogrešaka ne ispisuju.
+Pri pokretanju serijski monitor prikazuje poruku o pokretanju, verziju firmwarea, ID-jeve i status mreže na hrvatskom jeziku. Svakih pet sekundi ispisuje se stanje PAN/Wi-Fi veze i lokalnog poslužitelja. Poruke loggera imaju razine `GREŠKA`, `UPOZORENJE`, `INFO` i `OTKLANJANJE_POGREŠAKA`; zadana razina je `INFO`, pa se poruke za otklanjanje pogrešaka ne ispisuju.
 
 ## Faza 7 – vibro motori
 
@@ -248,11 +276,11 @@ TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integrat
 
 ## Mrežna arhitektura i Bluetooth
 
-Bluetooth Serial/SPP nije isto što i Bluetooth PAN/BNEP i sam po sebi ne daje pristup internetu. Za ovu verziju PlatformIO/Arduino PAN API nije dostupan; ESP-IDF dokumentacija opisuje PAN za novije ESP-IDF verzije, ali se ne može koristiti bez promjene ciljnog okruženja.
+Bluetooth Serial/SPP nije isto što i Bluetooth PAN/BNEP. Ovaj firmware koristi PANU klijent i traži točno ime telefona iz `SMARTSTICK_PAN_TARGET_NAME`; uređaj i telefon moraju biti upareni, a Bluetooth tethering na telefonu uključen. Pairing koristi Bluetooth SSP potvrdu, a nesigurni legacy PIN zahtjevi se odbijaju. Wi-Fi STA hostname i Bluetooth naziv ESP32 postavljaju se na `SmartStick` uz prvih šest znakova `serialNumber`; taj Wi-Fi hostname nije access-point SSID.
 
 ## Izvori kompatibilnosti
 
 - [PlatformIO: Espressif ESP32 Dev Module](https://docs.piolabs.com/hardware/boards/espressif32/esp32dev)
 - [PlatformIO: Espressif 32 platforma](https://docs.platformio.org/en/latest/platforms/espressif32.html)
 - [Espressif ESP-IDF: Bluetooth PAN API za ESP32](https://docs.espressif.com/projects/esp-idf/en/release-v6.2/esp32/api-reference/bluetooth/esp_pan.html)
-- [Arduino-ESP32: Preferences i NVS](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)
+- [ESP-IDF: NVS](https://docs.espressif.com/projects/esp-idf/en/release-v6.2/esp32/api-reference/storage/nvs_flash.html)

@@ -1,7 +1,11 @@
-#include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <stdio.h>
+
+#include "esp_event.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "nvs_flash.h"
 
 #include "config.h"
 #include "audio/MicrophoneManager.h"
@@ -58,6 +62,7 @@ bool gpsSimulationStarted = false;
 bool gpsSimulationCompletionLogged = false;
 bool voiceSimulationAttempted = false;
 volatile bool voiceSimulationTaskRunning = false;
+char deviceName[32] = {};
 
 void microphoneSimulationTask(void*) {
   const uint8_t* audio = nullptr;
@@ -74,7 +79,6 @@ void microphoneSimulationTask(void*) {
 }
 
 void setup() {
-  Serial.begin(smartstick::config::kSerialBaudRate);
   smartstick::logging::setMinimumLevel(smartstick::logging::LogLevel::Info);
 
   smartstick::logging::info("POKRETANJE SMARTSTICK UREĐAJA");
@@ -105,10 +109,16 @@ void setup() {
     smartstick::logging::info(identityLine);
     snprintf(identityLine, sizeof(identityLine), "Serijski broj: %s", deviceIdentity.serialNumber());
     smartstick::logging::info(identityLine);
+    snprintf(deviceName, sizeof(deviceName), "SmartStick%.6s",
+             deviceIdentity.serialNumber());
+    char nameLine[64];
+    snprintf(nameLine, sizeof(nameLine), "Naziv Bluetooth/Wi-Fi uređaja: %s",
+             deviceName);
+    smartstick::logging::info(nameLine);
   } else {
     smartstick::logging::error("Identitet nije moguće učitati ili trajno spremiti.");
   }
-  networkConfigured = networkManager.begin();
+  networkConfigured = identityReady && networkManager.begin(deviceName);
   backendConfigured = backendClient.begin();
   smartstick::logging::info("Navigacija: upravitelj rute, GPS filtar i detektor odstupanja su spremni.");
   smartstick::logging::info(
@@ -126,7 +136,8 @@ void loop() {
   static bool deviationWasReported = false;
   static smartstick::navigation::DeviationSide lastDeviationSide =
       smartstick::navigation::DeviationSide::OnRoute;
-  const unsigned long now = millis();
+  const unsigned long now =
+      static_cast<unsigned long>(esp_timer_get_time() / 1000);
 
   networkManager.loop();
   if (!networkManager.isConnected()) {
@@ -222,15 +233,15 @@ void loop() {
     if (!identityReady) {
       smartstick::logging::info("STANJE: identitet nije dostupan.");
     } else if (!networkConfigured) {
-      smartstick::logging::info("STANJE: Wi-Fi vjerodajnice nisu konfigurirane.");
+      smartstick::logging::info("STANJE: mrežni profili nisu konfigurirani.");
     } else if (!networkManager.isConnected()) {
-      smartstick::logging::info("STANJE: čeka se Wi-Fi veza.");
+      smartstick::logging::info("STANJE: čeka se Bluetooth PAN ili Wi-Fi veza.");
     } else if (!backendConfigured) {
-      smartstick::logging::info("STANJE: Wi-Fi radi; konfiguracija poslužitelja nije potpuna.");
+      smartstick::logging::info("STANJE: mrežna veza radi; konfiguracija poslužitelja nije potpuna.");
     } else {
       smartstick::logging::info(backendConnected
           ? "STANJE: veza s lokalnim poslužiteljem je potvrđena."
-          : "STANJE: Wi-Fi radi; čeka se potvrda lokalnog poslužitelja.");
+          : "STANJE: mreža radi; čeka se potvrda lokalnog poslužitelja.");
     }
   }
 
@@ -269,6 +280,30 @@ void loop() {
       smartstick::logging::error("Nije moguće pokrenuti simulaciju glasovne naredbe.");
     }
   }
+}
 
-  delay(10);
+extern "C" void app_main(void) {
+  const esp_err_t result = nvs_flash_init();
+  if (result != ESP_OK) {
+    smartstick::logging::error(
+        "NVS pohranu nije moguće pokrenuti; postojeći identitet nije obrisan.");
+    return;
+  }
+
+  esp_err_t platformResult = esp_netif_init();
+  if (platformResult != ESP_OK && platformResult != ESP_ERR_INVALID_STATE) {
+    smartstick::logging::error("Mrežni TCP/IP stog nije moguće pokrenuti.");
+    return;
+  }
+  platformResult = esp_event_loop_create_default();
+  if (platformResult != ESP_OK && platformResult != ESP_ERR_INVALID_STATE) {
+    smartstick::logging::error("ESP događajnu petlju nije moguće pokrenuti.");
+    return;
+  }
+
+  setup();
+  while (true) {
+    loop();
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
 }

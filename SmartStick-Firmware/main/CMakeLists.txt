@@ -1,0 +1,34 @@
+idf_component_register(
+  SRCS
+    "../src/main.cpp"
+    "../src/audio/MicrophoneManager.cpp"
+    "../src/gps/GPSManager.cpp"
+    "../src/gps/GPSSimulator.cpp"
+    "../src/gps/GpsFilter.cpp"
+    "../src/identity/DeviceIdentity.cpp"
+    "../src/motors/MotorOutput.cpp"
+    "../src/motors/PwmMotorOutput.cpp"
+    "../src/motors/VibrationManager.cpp"
+    "../src/navigation/DeviationDetector.cpp"
+    "../src/navigation/RouteManager.cpp"
+    "../src/network/BackendClient.cpp"
+    "../src/network/BluetoothPanManager.cpp"
+    "../src/network/NetworkManager.cpp"
+    "../src/network/PanNetif.cpp"
+    "../src/platform/Preferences.cpp"
+    "../src/utils/Logger.cpp"
+  INCLUDE_DIRS
+    "../include"
+    "../src"
+    "../src/platform"
+  REQUIRES
+    bt
+    esp_driver_ledc
+    esp_event
+    esp_http_client
+    esp_netif
+    esp_timer
+    esp_wifi
+    freertos
+    nvs_flash
+)

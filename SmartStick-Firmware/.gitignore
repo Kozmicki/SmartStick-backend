@@ -1,4 +1,9 @@
 .pio/
+.idf-python/
+/build/
+/managed_components/
+/sdkconfig
+/sdkconfig.old
 .vscode/
 .DS_Store
 *.elf

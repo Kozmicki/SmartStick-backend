@@ -1,12 +1,14 @@
 #include "BackendClient.h"
 
-#include <ArduinoJson.h>
-#include <HTTPClient.h>
-#include <WiFiClient.h>
+#include "cJSON.h"
+#include "esp_http_client.h"
 
+#include <climits>
 #include <cmath>
-#include <stdio.h>
-#include <string.h>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <memory>
 
 #include "config.h"
 #include "network/PrivateIpv4.h"
@@ -25,7 +27,7 @@ smartstick::navigation::RoutePoint routePointBuffer[
     smartstick::navigation::RouteManager::kMaxRoutePoints];
 
 bool isValidDeviceToken(const char* token) {
-  if (token == nullptr || strlen(token) != kDeviceTokenLength) {
+  if (token == nullptr || std::strlen(token) != kDeviceTokenLength) {
     return false;
   }
 
@@ -39,79 +41,138 @@ bool isValidDeviceToken(const char* token) {
   return true;
 }
 
-bool beginDeviceRequest(HTTPClient& http, WiFiClient& client, const char* path,
-                        unsigned long timeoutMs = smartstick::config::kBackendTimeoutMs) {
-  char url[96];
-  const int urlLength = snprintf(
-      url, sizeof(url), "http://%s:%u%s",
-      smartstick::config::kBackendHost, smartstick::config::kBackendPort, path);
+bool performDeviceRequest(const char* path, esp_http_client_method_t method,
+                          const char* contentType, const uint8_t* payload,
+                          size_t payloadLength, uint32_t timeoutMs,
+                          char* response, size_t responseCapacity,
+                          size_t& responseLength, int& responseCode) {
+  responseLength = 0;
+  responseCode = 0;
+  if (path == nullptr || response == nullptr || responseCapacity < 2 ||
+      payloadLength > INT_MAX || (payloadLength > 0 && payload == nullptr)) {
+    return false;
+  }
+  response[0] = '\0';
+
+  char url[128];
+  const int urlLength = std::snprintf(
+      url, sizeof(url), "http://%s:%u%s", smartstick::config::kBackendHost,
+      smartstick::config::kBackendPort, path);
   if (urlLength < 0 || static_cast<size_t>(urlLength) >= sizeof(url)) {
     return false;
   }
 
   char authorization[sizeof("Bearer ") + kDeviceTokenLength];
-  const int authorizationLength = snprintf(
-      authorization, sizeof(authorization), "Bearer %s", smartstick::config::kDeviceToken);
+  const int authorizationLength = std::snprintf(
+      authorization, sizeof(authorization), "Bearer %s",
+      smartstick::config::kDeviceToken);
   if (authorizationLength < 0 ||
       static_cast<size_t>(authorizationLength) >= sizeof(authorization)) {
     return false;
   }
 
-  http.setTimeout(timeoutMs);
-  http.setConnectTimeout(smartstick::config::kBackendTimeoutMs);
-  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!http.begin(client, url)) {
+  esp_http_client_config_t httpConfig = {};
+  httpConfig.url = url;
+  httpConfig.timeout_ms = static_cast<int>(timeoutMs);
+  httpConfig.buffer_size = 4096;
+  httpConfig.buffer_size_tx = 1024;
+  httpConfig.disable_auto_redirect = true;
+  esp_http_client_handle_t client = esp_http_client_init(&httpConfig);
+  if (client == nullptr) {
     return false;
   }
 
-  http.addHeader("Authorization", authorization);
-  http.addHeader("Accept", "application/json");
-  return true;
+  bool succeeded = esp_http_client_set_method(client, method) == ESP_OK &&
+      esp_http_client_set_header(client, "Authorization", authorization) == ESP_OK &&
+      esp_http_client_set_header(client, "Accept", "application/json") == ESP_OK;
+  if (succeeded && contentType != nullptr) {
+    succeeded =
+        esp_http_client_set_header(client, "Content-Type", contentType) == ESP_OK;
+  }
+  if (succeeded) {
+    succeeded = esp_http_client_open(
+        client, static_cast<int>(payloadLength)) == ESP_OK;
+  }
+
+  size_t written = 0;
+  while (succeeded && written < payloadLength) {
+    const int result = esp_http_client_write(
+        client, reinterpret_cast<const char*>(payload + written),
+        static_cast<int>(payloadLength - written));
+    if (result <= 0) {
+      succeeded = false;
+      break;
+    }
+    written += static_cast<size_t>(result);
+  }
+
+  if (succeeded) {
+    const int64_t contentLength = esp_http_client_fetch_headers(client);
+    succeeded = contentLength >= 0;
+    responseCode = esp_http_client_get_status_code(client);
+    while (succeeded && responseLength < responseCapacity - 1) {
+      const int readLength = esp_http_client_read(
+          client, response + responseLength,
+          static_cast<int>(responseCapacity - responseLength - 1));
+      if (readLength < 0) {
+        succeeded = false;
+        break;
+      }
+      if (readLength == 0) {
+        break;
+      }
+      responseLength += static_cast<size_t>(readLength);
+    }
+    response[responseLength] = '\0';
+
+    if (succeeded && responseLength == responseCapacity - 1) {
+      char extraByte = '\0';
+      succeeded = esp_http_client_read(client, &extraByte, 1) == 0;
+    }
+  }
+
+  esp_http_client_close(client);
+  esp_http_client_cleanup(client);
+  return succeeded;
 }
 
-bool validFix(const smartstick::gps::GpsFix& fix) {
-  const bool validSource = fix.source == smartstick::gps::GpsFixSource::Device ||
-      fix.source == smartstick::gps::GpsFixSource::Simulation;
-  return validSource &&
-      std::isfinite(fix.latitude) && fix.latitude >= -90.0 && fix.latitude <= 90.0 &&
-      std::isfinite(fix.longitude) && fix.longitude >= -180.0 && fix.longitude <= 180.0 &&
-      std::isfinite(fix.accuracyMeters) && fix.accuracyMeters >= 0.0 &&
-      fix.accuracyMeters <= 100000.0 &&
-      std::isfinite(fix.speedMetersPerSecond) && fix.speedMetersPerSecond >= 0.0 &&
-      fix.speedMetersPerSecond <= 100000.0 &&
-      std::isfinite(fix.headingDegrees) && fix.headingDegrees >= 0.0 &&
-      fix.headingDegrees <= 360.0;
-}
-
-bool readJsonNumber(JsonVariantConst value, double& number) {
-  if (!value.is<double>() && !value.is<long>() && !value.is<unsigned long>()) {
+bool readJsonNumber(const cJSON* value, double& number) {
+  if (!cJSON_IsNumber(value)) {
     return false;
   }
-  number = value.as<double>();
+  number = value->valuedouble;
   return std::isfinite(number);
 }
 
-bool readRoutePoint(JsonVariantConst value, smartstick::navigation::RoutePoint& point) {
-  if (!value.is<JsonObjectConst>()) {
+const cJSON* getItem(const cJSON* object, const char* name) {
+  return cJSON_IsObject(object) ? cJSON_GetObjectItemCaseSensitive(object, name)
+                                : nullptr;
+}
+
+const char* getString(const cJSON* object, const char* name) {
+  const cJSON* value = getItem(object, name);
+  return cJSON_IsString(value) && value->valuestring != nullptr
+      ? value->valuestring
+      : "";
+}
+
+bool readRoutePoint(const cJSON* value,
+                    smartstick::navigation::RoutePoint& point) {
+  if (!cJSON_IsObject(value) || cJSON_GetArraySize(value) != 2) {
     return false;
   }
-  const JsonObjectConst object = value.as<JsonObjectConst>();
-  if (object.size() != 2 ||
-      !readJsonNumber(object["latitude"], point.latitude) ||
-      !readJsonNumber(object["longitude"], point.longitude)) {
+  const cJSON* latitude = getItem(value, "latitude");
+  const cJSON* longitude = getItem(value, "longitude");
+  if (!readJsonNumber(latitude, point.latitude) ||
+      !readJsonNumber(longitude, point.longitude)) {
     return false;
   }
   return point.latitude >= -90.0 && point.latitude <= 90.0 &&
       point.longitude >= -180.0 && point.longitude <= 180.0;
 }
 
-bool hasSessionField(JsonObjectConst response) {
-  for (const JsonPairConst field : response) {
-    if (strcmp(field.key().c_str(), "session") == 0) {
-      return true;
-    }
-  }
-  return false;
+bool hasSessionField(const cJSON* response) {
+  return getItem(response, "session") != nullptr;
 }
 
 void clearRoutePointBuffer() {
@@ -121,39 +182,45 @@ void clearRoutePointBuffer() {
   }
 }
 
-bool validDeviceRoute(JsonVariantConst session, size_t& pointCount) {
-  if (!session.is<JsonObjectConst>()) {
-    return false;
-  }
-  const char* status = session["status"] | "";
-  const char* sessionId = session["id"] | "";
-  const char* destinationLabel = session["destination"]["label"] | "";
-  const JsonVariantConst route = session["route"];
-  if (strcmp(status, "planned") != 0 || strlen(sessionId) != 24 ||
-      destinationLabel[0] == '\0' ||
-      !route.is<JsonObjectConst>()) {
+bool validDeviceRoute(const cJSON* session, size_t& pointCount) {
+  if (!cJSON_IsObject(session)) {
     return false;
   }
 
-  const char* calculatedAt = route["calculatedAt"] | "";
+  const char* status = getString(session, "status");
+  const char* sessionId = getString(session, "id");
+  const char* destinationLabel =
+      getString(getItem(session, "destination"), "label");
+  const cJSON* route = getItem(session, "route");
+  if (std::strcmp(status, "planned") != 0 || std::strlen(sessionId) != 24 ||
+      destinationLabel[0] == '\0' || !cJSON_IsObject(route)) {
+    return false;
+  }
+
+  const char* calculatedAt = getString(route, "calculatedAt");
   double distanceMeters = 0.0;
   double durationSeconds = 0.0;
-  if (strlen(calculatedAt) < 20 ||
-      !readJsonNumber(route["distanceMeters"], distanceMeters) ||
+  if (std::strlen(calculatedAt) < 20 ||
+      !readJsonNumber(getItem(route, "distanceMeters"), distanceMeters) ||
       distanceMeters < 0.0 || distanceMeters > 100000000.0 ||
-      !readJsonNumber(route["durationSeconds"], durationSeconds) ||
+      !readJsonNumber(getItem(route, "durationSeconds"), durationSeconds) ||
       durationSeconds < 0.0 || durationSeconds > 31536000.0) {
     return false;
   }
 
-  const JsonArrayConst points = route["points"].as<JsonArrayConst>();
-  pointCount = points.size();
-  if (pointCount < 2 || pointCount > smartstick::navigation::RouteManager::kMaxRoutePoints) {
+  const cJSON* points = getItem(route, "points");
+  if (!cJSON_IsArray(points)) {
+    return false;
+  }
+  pointCount = static_cast<size_t>(cJSON_GetArraySize(points));
+  if (pointCount < 2 ||
+      pointCount > smartstick::navigation::RouteManager::kMaxRoutePoints) {
     return false;
   }
 
   size_t index = 0;
-  for (const JsonVariantConst point : points) {
+  const cJSON* point = nullptr;
+  cJSON_ArrayForEach(point, points) {
     if (!readRoutePoint(point, routePointBuffer[index])) {
       return false;
     }
@@ -161,8 +228,10 @@ bool validDeviceRoute(JsonVariantConst session, size_t& pointCount) {
   }
 
   smartstick::navigation::RoutePoint ignoredPoint = {};
-  return readRoutePoint(session["origin"]["point"], ignoredPoint) &&
-      readRoutePoint(session["destination"]["point"], ignoredPoint);
+  return readRoutePoint(
+             getItem(getItem(session, "origin"), "point"), ignoredPoint) &&
+      readRoutePoint(
+             getItem(getItem(session, "destination"), "point"), ignoredPoint);
 }
 
 }
@@ -176,7 +245,8 @@ BackendClient::BackendClient(const NetworkManager& networkManager)
 bool BackendClient::begin() {
   if (!isPrivateIpv4Address(config::kBackendHost) ||
       config::kBackendPort == 0 || config::kBackendPort > 65535) {
-    logging::error("Lokalni poslužitelj mora imati valjanu privatnu IPv4 adresu i port.");
+    logging::error(
+        "Lokalni poslužitelj mora imati valjanu privatnu IPv4 adresu i port.");
     return false;
   }
 
@@ -195,28 +265,30 @@ bool BackendClient::checkConnection() {
     return false;
   }
 
-  WiFiClient client;
-  HTTPClient http;
-  if (!beginDeviceRequest(http, client, kDeviceStatusPath)) {
-    logging::error("Nije moguće pokrenuti HTTP provjeru lokalnog poslužitelja.");
+  char response[1024];
+  size_t responseLength = 0;
+  int responseCode = 0;
+  if (!performDeviceRequest(
+          kDeviceStatusPath, HTTP_METHOD_GET, nullptr, nullptr, 0,
+          config::kBackendTimeoutMs, response, sizeof(response),
+          responseLength, responseCode)) {
+    logging::error("HTTP provjera lokalnog poslužitelja nije uspjela.");
     return false;
   }
-
-  const int responseCode = http.GET();
-  http.end();
-
-  if (responseCode == HTTP_CODE_OK) {
-    logging::info("Veza s lokalnim poslužiteljem i autentifikacija uređaja su potvrđene.");
+  if (responseCode == 200) {
+    logging::info(
+        "Veza s lokalnim poslužiteljem i autentifikacija uređaja su potvrđene.");
     return true;
   }
 
-  char errorMessage[96];
-  if (responseCode == HTTP_CODE_UNAUTHORIZED) {
-    snprintf(errorMessage, sizeof(errorMessage),
+  char errorMessage[112];
+  if (responseCode == 401) {
+    std::snprintf(errorMessage, sizeof(errorMessage),
         "Poslužitelj je odbio uređaj; provjerite token, aktivnost i dodjelu uređaja.");
   } else {
-    snprintf(errorMessage, sizeof(errorMessage),
-        "Provjera lokalnog poslužitelja nije uspjela; HTTP rezultat: %d.", responseCode);
+    std::snprintf(errorMessage, sizeof(errorMessage),
+        "Provjera lokalnog poslužitelja nije uspjela; HTTP rezultat: %d.",
+        responseCode);
   }
   logging::warning(errorMessage);
   return false;
@@ -227,59 +299,60 @@ bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager) {
     return false;
   }
 
-  WiFiClient client;
-  HTTPClient http;
-  if (!beginDeviceRequest(http, client, kDeviceActiveRoutePath)) {
-    logging::error("Nije moguće pokrenuti dohvat aktivne navigacijske rute.");
+  const size_t responseCapacity = kMaximumNavigationResponseBytes + 1;
+  std::unique_ptr<char, decltype(&std::free)> response(
+      static_cast<char*>(std::malloc(responseCapacity)), &std::free);
+  if (!response) {
+    logging::error("Nije moguće alocirati memoriju za odgovor navigacijske rute.");
     return false;
   }
-
-  const int responseCode = http.GET();
-  if (responseCode != HTTP_CODE_OK) {
-    http.end();
+  size_t responseLength = 0;
+  int responseCode = 0;
+  if (!performDeviceRequest(
+          kDeviceActiveRoutePath, HTTP_METHOD_GET, nullptr, nullptr, 0,
+          config::kBackendTimeoutMs, response.get(), responseCapacity,
+          responseLength, responseCode)) {
+    logging::error("Nije moguće pročitati odgovor aktivne navigacijske rute.");
+    return false;
+  }
+  if (responseCode != 200) {
     char errorMessage[96];
-    snprintf(errorMessage, sizeof(errorMessage),
+    std::snprintf(errorMessage, sizeof(errorMessage),
         "Dohvat aktivne rute nije uspio; HTTP rezultat: %d.", responseCode);
     logging::warning(errorMessage);
     return false;
   }
 
-  const int responseLength = http.getSize();
-  if (responseLength < 0 ||
-      static_cast<size_t>(responseLength) > kMaximumNavigationResponseBytes) {
-    http.end();
-    logging::error("Odgovor aktivne rute nema valjanu ili sigurnu duljinu.");
-    return false;
-  }
-
-  JsonDocument document;
-  const DeserializationError parseError = deserializeJson(document, http.getStream());
-  http.end();
-  if (parseError || !document.is<JsonObjectConst>()) {
+  cJSON* document = cJSON_ParseWithLength(response.get(), responseLength);
+  if (!cJSON_IsObject(document)) {
+    cJSON_Delete(document);
     logging::error("Odgovor aktivne rute nije valjan JSON zapis.");
     return false;
   }
 
-  const JsonObjectConst response = document.as<JsonObjectConst>();
-  if (!hasSessionField(response)) {
+  if (!hasSessionField(document)) {
+    cJSON_Delete(document);
     logging::error("Odgovoru aktivne rute nedostaje navigacijska sesija.");
     return false;
   }
 
-  const JsonVariantConst session = response["session"];
-  if (session.isNull()) {
+  const cJSON* session = getItem(document, "session");
+  if (cJSON_IsNull(session)) {
+    cJSON_Delete(document);
     clearRoutePointBuffer();
     const bool routeWasActive = routeManager.hasActiveRoute();
     routeManager.clear();
     if (routeWasActive) {
-      logging::info("Backend nema aktivnu navigacijsku rutu; lokalni RAM zapis je obrisan.");
+      logging::info(
+          "Backend nema aktivnu navigacijsku rutu; lokalni RAM zapis je obrisan.");
     }
     return true;
   }
 
   size_t pointCount = 0;
-  const char* sessionId = session["id"] | "";
+  const char* sessionId = getString(session, "id");
   if (!validDeviceRoute(session, pointCount)) {
+    cJSON_Delete(document);
     clearRoutePointBuffer();
     logging::error("Aktivna ruta ili njezina navigacijska sesija nisu valjane.");
     return false;
@@ -287,6 +360,7 @@ bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager) {
 
   const bool routeSaved = routeManager.setActiveRoute(
       sessionId, routePointBuffer, pointCount);
+  cJSON_Delete(document);
   clearRoutePointBuffer();
   if (!routeSaved) {
     logging::error("Aktivna ruta ili njezina navigacijska sesija nisu valjane.");
@@ -302,7 +376,18 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
     return false;
   }
 
-  if (!validFix(fix)) {
+  const bool validSource = fix.source == gps::GpsFixSource::Device ||
+      fix.source == gps::GpsFixSource::Simulation;
+  if (!validSource || !std::isfinite(fix.latitude) || fix.latitude < -90.0 ||
+      fix.latitude > 90.0 || !std::isfinite(fix.longitude) ||
+      fix.longitude < -180.0 || fix.longitude > 180.0 ||
+      !std::isfinite(fix.accuracyMeters) || fix.accuracyMeters < 0.0 ||
+      fix.accuracyMeters > 100000.0 ||
+      !std::isfinite(fix.speedMetersPerSecond) ||
+      fix.speedMetersPerSecond < 0.0 ||
+      fix.speedMetersPerSecond > 100000.0 ||
+      !std::isfinite(fix.headingDegrees) || fix.headingDegrees < 0.0 ||
+      fix.headingDegrees > 360.0) {
     logging::error("GPS točka nije valjana; telemetrija nije poslana.");
     return false;
   }
@@ -311,40 +396,40 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
       ? "simulation"
       : "device";
   char payload[192];
-  const int payloadLength = snprintf(
+  const int payloadLength = std::snprintf(
       payload, sizeof(payload),
       "{\"location\":{\"latitude\":%.7f,\"longitude\":%.7f,"
       "\"accuracy\":%.2f,\"speed\":%.2f,\"heading\":%.2f,\"source\":\"%s\"}}",
       fix.latitude, fix.longitude, fix.accuracyMeters,
       fix.speedMetersPerSecond, fix.headingDegrees, source);
-  if (payloadLength < 0 || static_cast<size_t>(payloadLength) >= sizeof(payload)) {
+  if (payloadLength < 0 ||
+      static_cast<size_t>(payloadLength) >= sizeof(payload)) {
     logging::error("GPS telemetrijski zapis je predugačak.");
     return false;
   }
 
-  WiFiClient client;
-  HTTPClient http;
-  if (!beginDeviceRequest(http, client, "/api/device/telemetry")) {
-    logging::error("Nije moguće pokrenuti slanje GPS telemetrije.");
+  char response[1024];
+  size_t responseLength = 0;
+  int responseCode = 0;
+  if (!performDeviceRequest(
+          "/api/device/telemetry", HTTP_METHOD_POST, "application/json",
+          reinterpret_cast<const uint8_t*>(payload),
+          static_cast<size_t>(payloadLength), config::kBackendTimeoutMs,
+          response, sizeof(response), responseLength, responseCode)) {
+    logging::error("Slanje GPS telemetrije nije uspjelo.");
     return false;
   }
-
-  http.addHeader("Content-Type", "application/json");
-  const int responseCode = http.POST(
-      reinterpret_cast<uint8_t*>(payload), static_cast<size_t>(payloadLength));
-  http.end();
-
-  if (responseCode == HTTP_CODE_OK) {
+  if (responseCode == 200) {
     logging::info("GPS telemetrija je poslana lokalnom poslužitelju.");
     return true;
   }
 
-  char errorMessage[96];
-  if (responseCode == HTTP_CODE_UNAUTHORIZED) {
-    snprintf(errorMessage, sizeof(errorMessage),
+  char errorMessage[112];
+  if (responseCode == 401) {
+    std::snprintf(errorMessage, sizeof(errorMessage),
         "Poslužitelj je odbio GPS telemetriju; provjerite token i dodjelu uređaja.");
   } else {
-    snprintf(errorMessage, sizeof(errorMessage),
+    std::snprintf(errorMessage, sizeof(errorMessage),
         "Slanje GPS telemetrije nije uspjelo; HTTP rezultat: %d.", responseCode);
   }
   logging::warning(errorMessage);
@@ -353,72 +438,72 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
 
 bool BackendClient::sendVoiceCommand(const uint8_t* audio, size_t audioLength) {
   if (!configured_ || !networkManager_.isConnected()) {
-    logging::warning("Glasovna naredba nije poslana jer poslužitelj nije dostupan.");
+    logging::warning(
+        "Glasovna naredba nije poslana jer poslužitelj nije dostupan.");
     return false;
   }
-  if (audio == nullptr || audioLength < 44 || audioLength > kMaximumVoiceAudioBytes) {
+  if (audio == nullptr || audioLength < 44 ||
+      audioLength > kMaximumVoiceAudioBytes) {
     logging::error("Zvučni zapis mikrofona nije valjan ili je prevelik.");
     return false;
   }
 
-  WiFiClient client;
-  HTTPClient http;
-  if (!beginDeviceRequest(http, client, kDeviceVoiceCommandPath,
-                          config::kVoiceCommandTimeoutMs)) {
-    logging::error("Nije moguće pokrenuti slanje glasovne naredbe.");
+  char response[kMaximumVoiceResponseBytes + 1];
+  size_t responseLength = 0;
+  int responseCode = 0;
+  if (!performDeviceRequest(
+          kDeviceVoiceCommandPath, HTTP_METHOD_POST, "audio/wav", audio,
+          audioLength, config::kVoiceCommandTimeoutMs, response,
+          sizeof(response), responseLength, responseCode)) {
+    logging::error("Slanje glasovne naredbe nije uspjelo.");
     return false;
   }
-  http.addHeader("Content-Type", "audio/wav");
-  const int responseCode = http.POST(
-      const_cast<uint8_t*>(audio), audioLength);
-  if (responseCode != HTTP_CODE_CREATED) {
-    http.end();
+  if (responseCode != 201) {
     char errorMessage[112];
     if (responseCode == 422) {
-      snprintf(errorMessage, sizeof(errorMessage),
-          "Backend nije prepoznao naredbu za odredište; HTTP rezultat: %d.", responseCode);
+      std::snprintf(errorMessage, sizeof(errorMessage),
+          "Backend nije prepoznao naredbu za odredište; HTTP rezultat: %d.",
+          responseCode);
     } else if (responseCode == 409) {
-      snprintf(errorMessage, sizeof(errorMessage),
+      std::snprintf(errorMessage, sizeof(errorMessage),
           "Odredište nije jednoznačno ili lokacija nije svježa; HTTP rezultat: %d.",
           responseCode);
-    } else if (responseCode == HTTP_CODE_SERVICE_UNAVAILABLE) {
-      snprintf(errorMessage, sizeof(errorMessage),
+    } else if (responseCode == 503) {
+      std::snprintf(errorMessage, sizeof(errorMessage),
           "Prepoznavanje govora nije dostupno; HTTP rezultat: %d.", responseCode);
     } else {
-      snprintf(errorMessage, sizeof(errorMessage),
+      std::snprintf(errorMessage, sizeof(errorMessage),
           "Glasovna naredba nije obrađena; HTTP rezultat: %d.", responseCode);
     }
     logging::warning(errorMessage);
     return false;
   }
 
-  const int responseLength = http.getSize();
-  if (responseLength < 0 ||
-      static_cast<size_t>(responseLength) > kMaximumVoiceResponseBytes) {
-    http.end();
-    logging::error("Odgovor glasovne naredbe nema valjanu ili sigurnu duljinu.");
-    return false;
-  }
-
-  JsonDocument document;
-  const DeserializationError parseError = deserializeJson(document, http.getStream());
-  http.end();
-  if (parseError || !document.is<JsonObjectConst>()) {
+  cJSON* document = cJSON_ParseWithLength(response, responseLength);
+  if (!cJSON_IsObject(document)) {
+    cJSON_Delete(document);
     logging::error("Odgovor glasovne naredbe nije valjan JSON zapis.");
     return false;
   }
 
-  const char* transcript = document["transcript"] | "";
-  const char* destinationLabel = document["destination"]["label"] | "";
-  const char* sessionId = document["session"]["id"] | "";
-  const char* sessionStatus = document["session"]["status"] | "";
-  if (transcript[0] == '\0' || destinationLabel[0] == '\0' ||
-      strlen(sessionId) != 24 || strcmp(sessionStatus, "planned") != 0) {
-    logging::error("Odgovoru glasovne naredbe nedostaju valjani podaci rute.");
+  const char* transcript = getString(document, "transcript");
+  const cJSON* destination = getItem(document, "destination");
+  const char* destinationLabel = getString(destination, "label");
+  const cJSON* session = getItem(document, "session");
+  const char* sessionId = getString(session, "id");
+  const char* sessionStatus = getString(session, "status");
+  const bool validResponse = transcript[0] != '\0' &&
+      destinationLabel[0] != '\0' && std::strlen(sessionId) == 24 &&
+      std::strcmp(sessionStatus, "planned") == 0;
+  cJSON_Delete(document);
+  if (!validResponse) {
+    logging::error(
+        "Odgovoru glasovne naredbe nedostaju valjani podaci rute.");
     return false;
   }
 
-  logging::info("Backend je prepoznao glasovnu naredbu i pokrenuo navigacijsku rutu.");
+  logging::info(
+      "Backend je prepoznao glasovnu naredbu i pokrenuo navigacijsku rutu.");
   return true;
 }
 
