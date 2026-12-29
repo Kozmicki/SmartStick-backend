@@ -331,6 +331,22 @@ TEST_MONGODB_URI=mongodb://127.0.0.1:27017 node --test tests/navigation.integrat
 
 Uređaj uz GPS šalje verziju firmwarea te svakih 60 sekundi simuliranu bateriju od 80 %, temperaturu baterije od 28 °C, stanje GPS simulacije i stanje simuliranih prepreka. `gps_status` označava je li GPS simulator pokrenut, a ne dostupnost fizičkog GPS prijamnika. `obstacle_status` je trenutačno fiksno 0, bez simulirane prepreke; stvarne prepreke nisu provjerene. Ti podaci nisu stvarna mjerenja; backend i korisničko sučelje označavaju ih kao simulaciju. SOS i pad ne simuliraju se niti šalju bez stvarnog izvora. Za stvarne podatke potrebni su odgovarajući senzori, ožičenje i njihovi upravljački programi. Firmware trenutačno ne učitava administrativne intervale iz `/api/device/config`.
 
+Pripremljen je zaseban NVS red za najviše 16 SOS događaja. Svaki dobiva trajno spremljen redni identifikator; isti se identifikator ponovno šalje nakon neuspjeha, a poslužitelj deduplicira ponovljeni događaj. Kad je red pun, `enqueue()` vraća `Full` i ne prepisuje stare događaje. Budući okidač mora pozvati red u glavnoj petlji i korisniku jasno prijaviti svaki neuspjeh upisa ili pun red; trenutačno nema okidača ni takve korisničke povratne informacije. Na grešku pohrane red se zaustavlja do ponovnog pokretanja bez automatskog brisanja NVS-a. Brisanje ili vraćanje stare kopije NVS-a može izgubiti događaje ili ponoviti identifikatore.
+
+Kad je backend dostupan, firmware pokušava poslati najstariji događaj najviše jednom u pet sekundi i uklanja ga tek nakon provjerene potvrde backenda i uspješnog spremanja promjene u NVS. Za vrijeme glasovnog zadatka slanje čeka. Ako se potvrda izgubi, slanje se može ponoviti; potvrda backenda **ne potvrđuje primitak skrbnika** i ne jamči postojanje ovlaštenog primatelja. SOS red nije testiran na fizičkom NVS-u, prekidu napajanja ili stvarnoj isporuci i ne smije se koristiti za hitne situacije.
+
+Host provjere, iz direktorija `SmartStick-Firmware/`:
+
+```sh
+c++ -std=c++11 -Wall -Wextra -Werror -I src test/host/test_sos_queue.cpp -o /tmp/smartstick_sos_queue_test
+/tmp/smartstick_sos_queue_test
+c++ -std=c++11 -Wall -Wextra -Werror -I test/host/stubs -I src src/telemetry/NvsSosStorage.cpp test/host/test_nvs_sos_storage.cpp -o /tmp/smartstick_sos_nvs_test
+/tmp/smartstick_sos_nvs_test
+cc -std=c99 -I managed_components/espressif__cjson/cJSON -c managed_components/espressif__cjson/cJSON/cJSON.c -o /tmp/smartstick_sos_cjson.o
+c++ -std=c++11 -Wall -Wextra -Werror -I src -I managed_components/espressif__cjson/cJSON test/host/test_sos_response.cpp /tmp/smartstick_sos_cjson.o -o /tmp/smartstick_sos_response_test
+/tmp/smartstick_sos_response_test
+```
+
 Wi-Fi i Bluetooth PAN ponovno se povezuju nakon prekida, a nakon povratka mreže firmware odmah ponovno provjerava backend. GPS simulacija nastavlja se tijekom prekida. U RAM-u zadržava samo najnoviju lokaciju; nakon oporavka veze šalje se ona, a međutočke propuštene tijekom prekida ne spremaju se naknadno. Ako slanje ne uspije, sljedeći pokušaj koristi posljednju raspoloživu točku. Po ponovnom pokretanju uređaja podaci iz RAM-a se gube.
 
 Izolirani host test provjerava odbijanje slanja bez veze, neuspjelo slanje i slanje najnovije lokacije nakon oporavka. Ne simulira rad Bluetooth ili Wi-Fi upravljačkog programa:

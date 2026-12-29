@@ -67,6 +67,7 @@ constexpr unsigned long kStatusIntervalMs = 5000UL;
 constexpr unsigned long kNetworkConnectTimeoutMs = 15000UL;
 constexpr unsigned long kNetworkRetryDelayMs = 5000UL;
 constexpr unsigned long kBackendCheckIntervalMs = 30000UL;
+constexpr unsigned long kSosRetryIntervalMs = 5000UL;
 constexpr unsigned long kSimulatedSensorsIntervalMs = 60000UL;
 constexpr unsigned long kBackendTimeoutMs = 5000UL;
 constexpr unsigned long kNavigationRouteCheckIntervalMs = 30000UL;

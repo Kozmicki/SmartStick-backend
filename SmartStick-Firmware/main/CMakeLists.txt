@@ -17,6 +17,7 @@ idf_component_register(
     "../src/network/NetworkManager.cpp"
     "../src/network/PanNetif.cpp"
     "../src/platform/Preferences.cpp"
+    "../src/telemetry/NvsSosStorage.cpp"
     "../src/utils/Logger.cpp"
   INCLUDE_DIRS
     "../include"

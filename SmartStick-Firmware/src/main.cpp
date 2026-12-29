@@ -30,6 +30,7 @@
 #include "network/NetworkManager.h"
 #include "pins.h"
 #include "telemetry/LatestLocation.h"
+#include "telemetry/NvsSosStorage.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -46,6 +47,8 @@ smartstick::gps::GPSSimulator gpsSimulator(
     smartstick::config::kGpsSimulationAccuracyMeters);
 smartstick::gps::GPSManager gpsManager(gpsSimulator);
 smartstick::telemetry::LatestLocation latestLocation;
+smartstick::telemetry::NvsSosStorage sosStorage;
+smartstick::telemetry::SosQueue<smartstick::telemetry::NvsSosStorage> sosQueue(sosStorage);
 smartstick::navigation::NavigationState navigationState(
     smartstick::config::kGpsFilterSmoothingFactor,
     smartstick::config::kGpsFilterMaximumAccuracyMeters,
@@ -271,6 +274,10 @@ void setup() {
     smartstick::logging::error("Glasovna tipka je isključena jer vibro izlaz nije spreman.");
   }
   smartstick::logging::info("Faza 6: pokretanje navigacije i mrežne komunikacije.");
+  if (!sosQueue.begin()) {
+    smartstick::logging::error(
+        "Trajni SOS red nije dostupan; SOS događaji ne mogu se spremiti ni slati.");
+  }
   identityReady = deviceIdentity.begin();
   if (identityReady) {
     char identityLine[64];
@@ -304,6 +311,8 @@ void loop() {
   static bool pageAdvanceAttempted = false;
   static bool wasNetworkConnected = false;
   static bool simulatedSensorsAttempted = false;
+  static bool sosSendAttempted = false;
+  static unsigned long lastSosSendAt = 0;
   static unsigned long lastSimulatedSensorsAt = 0;
   static uint32_t lastSimulationRouteRevision = 0;
   static uint64_t lastNavigationFixAt = 0;
@@ -443,6 +452,24 @@ void loop() {
         navigationSignal.clear();
       }
 
+    }
+  }
+
+  const unsigned long sosNow =
+      static_cast<unsigned long>(esp_timer_get_time() / 1000);
+  if (sosQueue.ready() && sosQueue.count() > 0 && backendConnected &&
+      !voiceTaskRunning && (!sosSendAttempted ||
+      sosNow - lastSosSendAt >= smartstick::config::kSosRetryIntervalMs)) {
+    sosSendAttempted = true;
+    lastSosSendAt = sosNow;
+    const smartstick::telemetry::SosSendResult sosResult =
+        sosQueue.send(true, backendClient);
+    if (sosResult == smartstick::telemetry::SosSendResult::SendFailed) {
+      backendConnected = false;
+      navigationSignal.clear();
+    } else if (sosResult == smartstick::telemetry::SosSendResult::StorageFailed) {
+      smartstick::logging::error(
+          "SOS red nije moguće spremiti; slanje je zaustavljeno do ponovnog pokretanja.");
     }
   }
 

@@ -206,7 +206,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       location: { latitude: 43.05315, longitude: 17.4332, accuracy: 8, speed: 10 },
       batteryLevel: 82,
       sensors: [{ type: 'heart_rate', value: 76, unit: 'bpm' }],
-      alerts: [{ type: 'sos', eventId: 'test-event-1' }]
+      alerts: [{ type: 'sos', eventId: 'sos-0000000000000001' }]
     };
     const locationEvent = nextEvent(caregiver, 'location:update');
     const deviceEvent = nextEvent(caregiver, 'device:update');
@@ -228,7 +228,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       { type: 'heart_rate', value: 76, unit: 'bpm' }
     ]);
     assert.equal(alertUpdate.notification.type, 'sos');
-    assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:test-event-1` }), 1);
+    assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:sos-0000000000000001` }), 1);
 
     const simulatedSensorEvent = nextEvent(caregiver, 'sensor:update');
     const simulatedBatteryEvent = nextEvent(caregiver, 'device:update');
@@ -586,10 +586,10 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     await simulatedWatcher.close();
 
     const duplicate = await request('/api/device/telemetry', 'POST', deviceToken, {
-      alerts: [{ type: 'sos', eventId: 'test-event-1' }]
+      alerts: [{ type: 'sos', eventId: 'sos-0000000000000001' }]
     });
     assert.equal(duplicate.status, 200);
-    assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:test-event-1` }), 1);
+    assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:sos-0000000000000001` }), 1);
     assert.equal(await SystemActivity.countDocuments({ type: 'sos', deviceId: device._id }), 1);
     const unassignedPerson = await Person.create({ name: 'Test', surname: 'Bezovlasti' });
     const isolatedToken = randomBytes(32).toString('base64url');

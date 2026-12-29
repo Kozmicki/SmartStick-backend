@@ -13,6 +13,7 @@
 
 #include "config.h"
 #include "network/PrivateIpv4.h"
+#include "network/SosResponse.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -519,6 +520,57 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
   }
   logging::warning(errorMessage);
   return false;
+}
+
+bool BackendClient::sendSos(const char* eventId) {
+  if (!configured_ || !networkManager_.isConnected()) {
+    logging::warning("SOS događaj nije poslan jer veza nije dostupna.");
+    return false;
+  }
+  if (eventId == nullptr || std::strlen(eventId) != 20 ||
+      std::strncmp(eventId, "sos-", 4) != 0) {
+    logging::error("Identifikator SOS događaja nije valjan.");
+    return false;
+  }
+  for (size_t index = 4; index < 20; ++index) {
+    const char digit = eventId[index];
+    if (!((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f'))) {
+      logging::error("Identifikator SOS događaja nije valjan.");
+      return false;
+    }
+  }
+
+  char payload[96];
+  const int payloadLength = std::snprintf(
+      payload, sizeof(payload),
+      "{\"alerts\":[{\"type\":\"sos\",\"eventId\":\"%s\"}]}", eventId);
+  if (payloadLength < 0 || static_cast<size_t>(payloadLength) >= sizeof(payload)) {
+    logging::error("SOS zahtjev je predugačak.");
+    return false;
+  }
+  char response[1024];
+  size_t responseLength = 0;
+  int responseCode = 0;
+  if (!performDeviceRequest(
+          "/api/device/telemetry", HTTP_METHOD_POST, "application/json",
+          reinterpret_cast<const uint8_t*>(payload), static_cast<size_t>(payloadLength),
+          config::kBackendTimeoutMs, response, sizeof(response), responseLength, responseCode)) {
+    logging::warning("Slanje SOS događaja nije uspjelo; ostaje u redu.");
+    return false;
+  }
+  if (responseCode != 200) {
+    char message[96];
+    std::snprintf(message, sizeof(message),
+                  "SOS događaj nije prihvaćen; HTTP rezultat: %d.", responseCode);
+    logging::warning(message);
+    return false;
+  }
+  if (!validSosResponse(response, responseLength)) {
+    logging::warning("Potvrda SOS događaja nije valjana; ostaje u redu.");
+    return false;
+  }
+  logging::info("Poslužitelj je prihvatio SOS događaj; primitak skrbnika nije potvrđen.");
+  return true;
 }
 
 bool BackendClient::sendSimulatedSensors(bool gpsSimulationStarted) {
