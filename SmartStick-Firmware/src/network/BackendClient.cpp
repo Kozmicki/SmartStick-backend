@@ -1,6 +1,7 @@
 #include "BackendClient.h"
 
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 
 #include <climits>
@@ -369,10 +370,24 @@ bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager, boo
     return false;
   }
 
+  char* resizedResponse = static_cast<char*>(
+      std::realloc(response.get(), responseLength + 1));
+  if (resizedResponse == nullptr) {
+    logging::error("Nije moguće prilagoditi memoriju za odgovor navigacijske rute.");
+    return false;
+  }
+  response.release();
+  response.reset(resizedResponse);
   cJSON* document = cJSON_ParseWithLength(response.get(), responseLength);
   if (!cJSON_IsObject(document)) {
     cJSON_Delete(document);
-    logging::error("Odgovor aktivne rute nije valjan JSON zapis.");
+    char errorMessage[192];
+    std::snprintf(errorMessage, sizeof(errorMessage),
+        "Odgovor aktivne rute nije valjan JSON zapis; primljeno %u B, slobodno %u B, najveći blok %u B.",
+        static_cast<unsigned int>(responseLength),
+        static_cast<unsigned int>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
+        static_cast<unsigned int>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+    logging::error(errorMessage);
     return false;
   }
 

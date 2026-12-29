@@ -61,6 +61,8 @@ Za integracijsku provjeru backend telemetrije postaviti `TEST_MONGODB_URI` na za
 
 Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u MongoDB-u. Uređaj ovlašten svojim tokenom može dohvatiti najnoviju neisteklu planiranu rutu za dodijeljenu osobu putem `GET /api/device/navigation/active`; odgovor sadrži identifikator sesije, polazište, odredište i strukturno provjerenu geometriju rute, a `session: null` znači da trenutačno nema aktivne rute. Backend ne dodaje ravni spoj do adrese. Geometrija se ne zapisuje u trajnu pohranu ESP32; tijekom Faze 6 uređaj drži ograničenu kopiju samo u RAM-u, dok backend ostaje izvor trajno pohranjene sesije i rute.
 
+Nakon primitka dijela klijent smanjuje međuspremnik odgovora na stvarnu veličinu prije obrade JSON-a, čime oslobađa memoriju za parser. Ako memorije i dalje nema dovoljno, dohvat može biti neuspješan; aktivna ruta može ostati u RAM-u i nije potvrđena kao svježa. Dostupnost memorije ovisi o opterećenju uređaja.
+
 ## Faza 6 – navigacija i odstupanje
 
 `BackendClient` svakih 30 sekundi provjerava aktivnu sesiju, a `RouteManager` u RAM-u drži najviše 512 točaka trenutačnog dijela. Backend prenosi izvornu geometriju bez pojednostavljenja u dijelovima s jednom zajedničkom točkom, za rute do 25 000 točaka. Simulator na kraju dijela čeka slanje lokacije i dohvat sljedećeg; neuspjeli dohvat ponavlja se, a promjena sesije pokreće dohvat od početka. Telemetrija označava sesiju i završni dio kako međudijelovi ne bi završili rutu.
