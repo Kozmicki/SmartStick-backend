@@ -2,6 +2,7 @@
 #include "motors/VibrationManager.h"
 #include "navigation/DeviationDetector.h"
 #include "navigation/NavigationState.h"
+#include "navigation/RouteConfirmation.h"
 #include "navigation/RouteManager.h"
 
 #include <cassert>
@@ -46,6 +47,25 @@ int main() {
   using smartstick::navigation::NavigationState;
   using smartstick::navigation::RouteManager;
   using smartstick::navigation::RoutePoint;
+  using smartstick::navigation::RouteConfirmation;
+  using smartstick::navigation::RouteConfirmationChange;
+
+  RouteConfirmation confirmation;
+  assert(confirmation.update(false, false) == RouteConfirmationChange::None);
+  confirmation.routeChecked(true);
+  assert(confirmation.update(true, true) == RouteConfirmationChange::None);
+  confirmation.routeChecked(false);
+  assert(confirmation.update(true, true) == RouteConfirmationChange::Unconfirmed);
+  assert(confirmation.update(true, true) == RouteConfirmationChange::None);
+  confirmation.routeChecked(true);
+  assert(confirmation.update(true, true) == RouteConfirmationChange::Confirmed);
+  assert(confirmation.update(true, false) == RouteConfirmationChange::Unconfirmed);
+  assert(confirmation.update(true, true) == RouteConfirmationChange::None);
+  confirmation.routeChecked(true);
+  assert(confirmation.update(true, true) == RouteConfirmationChange::Confirmed);
+  confirmation.routeChecked(false);
+  assert(confirmation.update(true, true) == RouteConfirmationChange::Unconfirmed);
+  assert(confirmation.update(false, true) == RouteConfirmationChange::None);
 
   RouteManager routeManager;
   const RoutePoint northboundRoute[] = {

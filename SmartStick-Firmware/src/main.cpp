@@ -24,6 +24,7 @@
 #include "motors/VoiceFeedbackCoordinator.h"
 #include "navigation/NavigationSignal.h"
 #include "navigation/NavigationState.h"
+#include "navigation/RouteConfirmation.h"
 #include "navigation/RouteManager.h"
 #include "network/BackendClient.h"
 #include "network/NetworkManager.h"
@@ -35,6 +36,7 @@ namespace {
 
 smartstick::identity::DeviceIdentity deviceIdentity;
 smartstick::navigation::RouteManager routeManager;
+smartstick::navigation::RouteConfirmation routeConfirmation;
 smartstick::gps::GPSSimulator gpsSimulator(
     routeManager,
     smartstick::config::kGpsSimulationStartLatitude,
@@ -354,7 +356,8 @@ void loop() {
     routeFetchAttempted = true;
     lastRouteFetchAt = now;
     if (needsNextRoutePage) pageAdvanceAttempted = true;
-    backendClient.fetchActiveRoute(routeManager, needsNextRoutePage);
+    routeConfirmation.routeChecked(
+        backendClient.fetchActiveRoute(routeManager, needsNextRoutePage));
   }
 
   if (backendConnected && !gpsSimulationStartAttempted) {
@@ -472,6 +475,18 @@ void loop() {
       backendConnected = false;
       navigationSignal.clear();
     }
+  }
+
+  const smartstick::navigation::RouteConfirmationChange routeConfirmationChange =
+      routeConfirmation.update(routeManager.hasActiveRoute(), backendConnected);
+  if (routeConfirmationChange ==
+      smartstick::navigation::RouteConfirmationChange::Unconfirmed) {
+    smartstick::logging::warning(
+        "SIMULACIJA: ruta u RAM-u nije potvrđena i može biti zastarjela; "
+        "bez veze s backendom navigacijske vibracije su isključene.");
+  } else if (routeConfirmationChange ==
+             smartstick::navigation::RouteConfirmationChange::Confirmed) {
+    smartstick::logging::info("SIMULACIJA: ruta je ponovno potvrđena na backendu.");
   }
 
   if (now - lastStatusAt >= smartstick::config::kStatusIntervalMs) {

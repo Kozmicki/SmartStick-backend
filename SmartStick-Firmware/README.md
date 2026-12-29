@@ -63,6 +63,8 @@ Backend izračunava i validira rutu te sprema je kao dio navigacijske sesije u M
 
 Nakon primitka dijela klijent smanjuje međuspremnik odgovora na stvarnu veličinu prije obrade JSON-a, čime oslobađa memoriju za parser. Ako memorije i dalje nema dovoljno, dohvat može biti neuspješan; aktivna ruta može ostati u RAM-u i nije potvrđena kao svježa. Dostupnost memorije ovisi o opterećenju uređaja.
 
+Ako neuspjela provjera ili gubitak veze ostave rutu u RAM-u, firmware jednom ispisuje upozorenje u serijski dnevnik i nastavlja postojeću simulaciju gdje je to moguće. Nakon uspješne ponovne provjere ispisuje potvrdu. Bez veze s backendom navigacijske vibracije ostaju isključene; na kraju dijela simulator čeka sljedeći dio. Nevaljan odgovor koji odbacuje rutu ili potvrđena promjena sesije i dalje brišu prethodnu rutu. Ovo upozorenje nije obavijest na telefonu, ne dokazuje svježinu između provjera i ne čini navigaciju sigurnom.
+
 ## Faza 6 – navigacija i odstupanje
 
 `BackendClient` svakih 30 sekundi provjerava aktivnu sesiju, a `RouteManager` u RAM-u drži najviše 512 točaka trenutačnog dijela. Backend prenosi izvornu geometriju bez pojednostavljenja u dijelovima s jednom zajedničkom točkom, za rute do 25 000 točaka. Simulator na kraju dijela čeka slanje lokacije i dohvat sljedećeg; neuspjeli dohvat ponavlja se, a promjena sesije pokreće dohvat od početka. Telemetrija označava sesiju i završni dio kako međudijelovi ne bi završili rutu.
