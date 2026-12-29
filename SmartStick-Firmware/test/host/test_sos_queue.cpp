@@ -1,5 +1,6 @@
 #include "telemetry/SosQueue.h"
 #include "telemetry/SosQueueDiagnostics.h"
+#include "network/BackendCheckSchedule.h"
 
 #include <cassert>
 #include <cstring>
@@ -170,8 +171,14 @@ int main() {
   assert(reassigned.setPerson(personB, assignmentB));
   assert(reassigned.headState() == SosHeadState::AssignmentMismatch);
   const size_t beforeBlocked = sender.ids.size();
-  assert(reassigned.send(true, sender) == SosSendResult::AssignmentMismatch);
+  const SosSendResult locallyBlocked = reassigned.send(true, sender);
+  assert(locallyBlocked == SosSendResult::AssignmentMismatch);
   assert(sender.ids.size() == beforeBlocked);
+  bool backendCheckAttempted = true;
+  smartstick::network::updateBackendCheckAfterSos(locallyBlocked, backendCheckAttempted);
+  assert(!smartstick::network::backendCheckDue(6000, 1000, 30000, backendCheckAttempted));
+  assert(!smartstick::network::backendCheckDue(30999, 1000, 30000, backendCheckAttempted));
+  assert(smartstick::network::backendCheckDue(31000, 1000, 30000, backendCheckAttempted));
   SosQueue<FakeStorage> reassignedRestart(reassignedStorage);
   assert(reassignedRestart.begin());
   assert(reassignedRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
@@ -179,7 +186,14 @@ int main() {
   assert(reassignedRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
   assert(reassignedRestart.setPerson(personA, assignmentA));
   sender.result = SosDelivery::AssignmentMismatch;
-  assert(reassignedRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
+  const SosQueueData beforeServerMismatch = reassignedStorage.data;
+  const size_t beforeServerAttempt = sender.ids.size();
+  const SosSendResult serverMismatch = reassignedRestart.send(true, sender);
+  assert(serverMismatch == SosSendResult::ServerAssignmentMismatch);
+  assert(sender.ids.size() == beforeServerAttempt + 1);
+  assert(std::memcmp(&beforeServerMismatch, &reassignedStorage.data, sizeof(beforeServerMismatch)) == 0);
+  smartstick::network::updateBackendCheckAfterSos(serverMismatch, backendCheckAttempted);
+  assert(smartstick::network::backendCheckDue(6000, 1000, 30000, backendCheckAttempted));
   assert(reassignedRestart.count() == 1);
   sender.result = SosDelivery::Stored;
   assert(reassignedRestart.send(true, sender) == SosSendResult::Sent);
@@ -193,6 +207,11 @@ int main() {
   assert(unbound.setPerson(personA, assignmentA));
   assert(unbound.send(true, sender) == SosSendResult::Unbound);
   assert(unbound.count() == 1);
+  backendCheckAttempted = true;
+  smartstick::network::updateBackendCheckAfterSos(SosSendResult::Unbound, backendCheckAttempted);
+  assert(!smartstick::network::backendCheckDue(6000, 1000, 30000, backendCheckAttempted));
+  assert(!smartstick::network::backendCheckDue(19998, UINT32_MAX - 10000U, 30000, backendCheckAttempted));
+  assert(smartstick::network::backendCheckDue(19999, UINT32_MAX - 10000U, 30000, backendCheckAttempted));
 
   FakeStorage clearedStorage;
   SosQueue<FakeStorage> cleared(clearedStorage);
@@ -208,8 +227,12 @@ int main() {
   assert(std::memcmp(&originalEvent, &clearedStorage.data.events[0], sizeof(originalEvent)) == 0);
   assert(cleared.headState() == SosHeadState::Unconfirmed);
   const size_t beforeClearBlocked = sender.ids.size();
-  assert(cleared.send(true, sender) == SosSendResult::AssignmentMismatch);
+  const SosSendResult noConfirmedAssignment = cleared.send(true, sender);
+  assert(noConfirmedAssignment == SosSendResult::AssignmentMismatch);
   assert(sender.ids.size() == beforeClearBlocked);
+  backendCheckAttempted = true;
+  smartstick::network::updateBackendCheckAfterSos(noConfirmedAssignment, backendCheckAttempted);
+  assert(!smartstick::network::backendCheckDue(6000, 1000, 30000, backendCheckAttempted));
   assert(cleared.enqueue() == SosEnqueueResult::SavedUnbound);
   SosQueue<FakeStorage> afterClearRestart(clearedStorage);
   assert(afterClearRestart.begin());

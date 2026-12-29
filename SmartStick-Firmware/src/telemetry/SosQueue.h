@@ -42,7 +42,7 @@ inline bool validSosPersonId(const char* value) {
 enum class SosStorageLoad { Loaded, Legacy, Missing, Error };
 enum class SosEnqueueResult { Saved, SavedUnbound, Full, Unavailable, IdExhausted };
 enum class SosDelivery { Stored, NoRecipients, AssignmentMismatch, Failed };
-enum class SosSendResult { NothingToSend, Sent, NoRecipients, Unbound, AssignmentMismatch, SendFailed, StorageFailed };
+enum class SosSendResult { NothingToSend, Sent, NoRecipients, Unbound, AssignmentMismatch, ServerAssignmentMismatch, SendFailed, StorageFailed };
 enum class SosHeadState { Unavailable, Empty, Unbound, Unconfirmed, AssignmentMismatch, Pending };
 
 template <typename Storage>
@@ -171,7 +171,7 @@ class SosQueue {
     }
     const SosDelivery delivery = sender.sendSos(eventId, event.personId, event.assignmentId);
     if (delivery == SosDelivery::NoRecipients) return SosSendResult::NoRecipients;
-    if (delivery == SosDelivery::AssignmentMismatch) return SosSendResult::AssignmentMismatch;
+    if (delivery == SosDelivery::AssignmentMismatch) return SosSendResult::ServerAssignmentMismatch;
     if (delivery != SosDelivery::Stored) return SosSendResult::SendFailed;
 
     SosQueueData next = data_;

@@ -27,6 +27,7 @@
 #include "navigation/RouteConfirmation.h"
 #include "navigation/RouteManager.h"
 #include "network/BackendClient.h"
+#include "network/BackendCheckSchedule.h"
 #include "network/NetworkManager.h"
 #include "pins.h"
 #include "telemetry/LatestLocation.h"
@@ -362,9 +363,9 @@ void loop() {
   wasNetworkConnected = networkConnected;
 
   if (!voiceTaskRunning && identityReady && backendConfigured &&
-      networkConnected &&
-      (!backendCheckAttempted ||
-       now - lastBackendCheckAt >= smartstick::config::kBackendCheckIntervalMs)) {
+      networkConnected && smartstick::network::backendCheckDue(
+          static_cast<uint32_t>(now), static_cast<uint32_t>(lastBackendCheckAt),
+          smartstick::config::kBackendCheckIntervalMs, backendCheckAttempted)) {
     lastBackendCheckAt = now;
     backendCheckAttempted = true;
     char assignedPersonId[smartstick::telemetry::kSosPersonIdLength + 1] = {};
@@ -491,11 +492,12 @@ void loop() {
     lastSosSendAt = sosNow;
     const smartstick::telemetry::SosSendResult sosResult =
         sosQueue.send(true, backendClient);
+    smartstick::network::updateBackendCheckAfterSos(sosResult, backendCheckAttempted);
     if (sosResult == smartstick::telemetry::SosSendResult::SendFailed) {
       backendConnected = false;
       navigationSignal.clear();
-    } else if (sosResult == smartstick::telemetry::SosSendResult::AssignmentMismatch) {
-      backendCheckAttempted = false;
+    } else if (sosResult == smartstick::telemetry::SosSendResult::AssignmentMismatch ||
+               sosResult == smartstick::telemetry::SosSendResult::ServerAssignmentMismatch) {
       smartstick::logging::warning(
           sosQueue.headState() == smartstick::telemetry::SosHeadState::Unconfirmed
               ? "Trenutačna SOS dodjela nije potvrđena; događaj ostaje u redu."
