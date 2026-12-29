@@ -347,6 +347,8 @@ Kad je backend dostupan, firmware pokušava poslati najstariji događaj najviše
 
 SOS se veže uz posljednju potvrđenu osobu i jedinstveni ID pojedine dodjele iz statusa backenda. Ako je dodjela promijenjena, uključujući povratak istoj osobi, događaj ostaje blokiran. Događaj bez potvrđene dodjele također ostaje blokiran; pri migraciji NVS formata 1 u 2 stari se događaji čuvaju kao nevezani. Prvi blokirani događaj zadržava i sve kasnije u FIFO redu. Administratorsko razrješenje još ne postoji. Postojeću dodjelu bez ID-a administrator mora ponovno spremiti; do tada novi SOS nema pouzdanu potvrdu dodjele. Postupak ne briše NVS automatski.
 
+Ako uspješan HTTP status nema valjane identifikatore dodjele, firmware uklanja samo spremljenu potvrdu dodjele, a ne događaje. Vezani događaji ostaju blokirani dok se ponovno ne potvrdi njihova ista dodjela; novi događaji ostaju nevezani i ne vežu se naknadno. Ako spremanje promjene u NVS ne uspije, SOS red se zaustavlja do ponovnog pokretanja. Kad odgovora poslužitelja uopće nema, zadržava se zadnja potvrđena dodjela za izvanmrežni rad; ona ne dokazuje tko fizički koristi uređaj.
+
 Najprije ažurirati backend, zatim firmware: ažurirani backend odbija stari SOS bez ID-a, a novi firmware sa starim backendom nema potvrdu dodjele. SOS nije dostupan tijekom prijelaza. Ako je uređaj fizički predan drugoj osobi bez promjene dodjele ili prije nego što uređaj sazna za nju, sustav ne može sam otkriti tko ga koristi. Zahtjev prihvaćen neposredno prije promjene može završiti obradu nakon promjene.
 
 Host provjere, iz direktorija `SmartStick-Firmware/`:

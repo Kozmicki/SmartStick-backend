@@ -99,6 +99,20 @@ class SosQueue {
     return true;
   }
 
+  bool clearPerson() {
+    if (!ready_) return false;
+    if (data_.lastPersonId[0] == '\0') return true;
+    SosQueueData next = data_;
+    std::memset(next.lastPersonId, 0, sizeof(next.lastPersonId));
+    std::memset(next.lastAssignmentId, 0, sizeof(next.lastAssignmentId));
+    if (!storage_.save(next)) {
+      ready_ = false;
+      return false;
+    }
+    data_ = next;
+    return true;
+  }
+
   SosEnqueueResult enqueue() {
     if (!ready_) return SosEnqueueResult::Unavailable;
     if (data_.count == kMaxPendingSosEvents) return SosEnqueueResult::Full;
@@ -130,9 +144,8 @@ class SosQueue {
     if (!online || data_.count == 0) return SosSendResult::NothingToSend;
     const SosEvent& event = data_.events[0];
     if (event.personId[0] == '\0') return SosSendResult::Unbound;
-    if (data_.lastPersonId[0] != '\0' &&
-        (std::strcmp(event.personId, data_.lastPersonId) != 0 ||
-         std::strcmp(event.assignmentId, data_.lastAssignmentId) != 0)) {
+    if (std::strcmp(event.personId, data_.lastPersonId) != 0 ||
+        std::strcmp(event.assignmentId, data_.lastAssignmentId) != 0) {
       return SosSendResult::AssignmentMismatch;
     }
 

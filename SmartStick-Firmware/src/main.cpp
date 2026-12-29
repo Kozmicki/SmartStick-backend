@@ -358,9 +358,13 @@ void loop() {
     char assignedPersonId[smartstick::telemetry::kSosPersonIdLength + 1] = {};
     char assignmentId[smartstick::telemetry::kSosPersonIdLength + 1] = {};
     backendConnected = backendClient.checkConnection(assignedPersonId, assignmentId);
-    if (backendConnected && assignedPersonId[0] != '\0' && sosQueue.ready() &&
-        !sosQueue.setPerson(assignedPersonId, assignmentId)) {
-      smartstick::logging::error("Dodjelu nije moguće spremiti u SOS red; SOS je zaustavljen.");
+    if (backendConnected && sosQueue.ready()) {
+      const bool saved = assignedPersonId[0] != '\0'
+          ? sosQueue.setPerson(assignedPersonId, assignmentId)
+          : sosQueue.clearPerson();
+      if (!saved) {
+        smartstick::logging::error("Stanje dodjele nije moguće spremiti u SOS red; SOS je zaustavljen.");
+      }
     }
     if (!backendConnected) navigationSignal.clear();
   }

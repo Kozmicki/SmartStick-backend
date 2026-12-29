@@ -30,8 +30,21 @@ int main() {
   assert(smartstick::network::parseAssignedPerson(assignment, std::strlen(assignment), personId, assignmentId));
   assert(std::strcmp(personId, "0123456789abcdef01234567") == 0);
   assert(std::strcmp(assignmentId, "aaaaaaaaaaaaaaaaaaaaaaaa") == 0);
+  const char missingAssignment[] = "{\"assignedPersonId\":\"0123456789abcdef01234567\",\"assignmentId\":null}";
+  assert(!smartstick::network::parseAssignedPerson(missingAssignment, std::strlen(missingAssignment), personId, assignmentId));
+  assert(personId[0] == '\0' && assignmentId[0] == '\0');
+  std::strcpy(personId, "0123456789abcdef01234567");
+  std::strcpy(assignmentId, "aaaaaaaaaaaaaaaaaaaaaaaa");
   const char invalidAssignment[] = "{\"assignedPersonId\":\"not-a-person\"}";
   assert(!smartstick::network::parseAssignedPerson(invalidAssignment, std::strlen(invalidAssignment), personId, assignmentId));
+  assert(personId[0] == '\0' && assignmentId[0] == '\0');
+  std::strcpy(personId, "0123456789abcdef01234567");
+  std::strcpy(assignmentId, "aaaaaaaaaaaaaaaaaaaaaaaa");
   assert(!smartstick::network::parseAssignedPerson(valid, std::strlen(valid), personId, assignmentId));
+  assert(personId[0] == '\0' && assignmentId[0] == '\0');
+  std::strcpy(personId, "0123456789abcdef01234567");
+  std::strcpy(assignmentId, "aaaaaaaaaaaaaaaaaaaaaaaa");
+  assert(!smartstick::network::parseAssignedPerson(nullptr, 0, personId, assignmentId));
+  assert(personId[0] == '\0' && assignmentId[0] == '\0');
   std::cout << "Host test SOS potvrde je prošao.\n";
 }

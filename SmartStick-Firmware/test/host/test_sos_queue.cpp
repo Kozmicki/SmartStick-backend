@@ -176,5 +176,45 @@ int main() {
   assert(unbound.send(true, sender) == SosSendResult::Unbound);
   assert(unbound.count() == 1);
 
+  FakeStorage clearedStorage;
+  SosQueue<FakeStorage> cleared(clearedStorage);
+  assert(cleared.begin());
+  clearedStorage.failSave = true;
+  assert(cleared.clearPerson());
+  assert(cleared.ready());
+  clearedStorage.failSave = false;
+  assert(cleared.setPerson(personA, assignmentA));
+  assert(cleared.enqueue() == SosEnqueueResult::Saved);
+  const SosEvent originalEvent = clearedStorage.data.events[0];
+  assert(cleared.clearPerson());
+  assert(std::memcmp(&originalEvent, &clearedStorage.data.events[0], sizeof(originalEvent)) == 0);
+  const size_t beforeClearBlocked = sender.ids.size();
+  assert(cleared.send(true, sender) == SosSendResult::AssignmentMismatch);
+  assert(sender.ids.size() == beforeClearBlocked);
+  assert(cleared.enqueue() == SosEnqueueResult::SavedUnbound);
+  SosQueue<FakeStorage> afterClearRestart(clearedStorage);
+  assert(afterClearRestart.begin());
+  assert(afterClearRestart.count() == 2);
+  assert(afterClearRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
+  assert(sender.ids.size() == beforeClearBlocked);
+  assert(afterClearRestart.setPerson(personA, assignmentA));
+  assert(afterClearRestart.send(true, sender) == SosSendResult::Sent);
+  assert(sender.ids.back() == "sos-0000000000000001");
+  assert(afterClearRestart.send(true, sender) == SosSendResult::Unbound);
+  assert(afterClearRestart.count() == 1);
+
+  FakeStorage clearFailureStorage;
+  SosQueue<FakeStorage> clearFailure(clearFailureStorage);
+  assert(clearFailure.begin());
+  assert(clearFailure.setPerson(personA, assignmentA));
+  assert(clearFailure.enqueue() == SosEnqueueResult::Saved);
+  const SosQueueData beforeFailedClear = clearFailureStorage.data;
+  clearFailureStorage.failSave = true;
+  assert(!clearFailure.clearPerson());
+  assert(std::memcmp(&beforeFailedClear, &clearFailureStorage.data, sizeof(beforeFailedClear)) == 0);
+  assert(!clearFailure.ready());
+  assert(clearFailure.send(true, sender) == SosSendResult::StorageFailed);
+  assert(clearFailure.enqueue() == SosEnqueueResult::Unavailable);
+
   std::cout << "Host test trajnog SOS reda je prošao.\n";
 }

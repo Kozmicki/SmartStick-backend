@@ -12,7 +12,10 @@ namespace network {
 enum class SosResponse { Stored, NoRecipients, Invalid };
 
 inline bool parseAssignedPerson(const char* response, size_t length, char* personId, char* assignmentId) {
-  if (response == nullptr || personId == nullptr || assignmentId == nullptr) return false;
+  if (personId == nullptr || assignmentId == nullptr) return false;
+  personId[0] = '\0';
+  assignmentId[0] = '\0';
+  if (response == nullptr) return false;
   const char* end = nullptr;
   cJSON* document = cJSON_ParseWithLengthOpts(response, length + 1, &end, true);
   const cJSON* person = cJSON_GetObjectItemCaseSensitive(document, "assignedPersonId");
