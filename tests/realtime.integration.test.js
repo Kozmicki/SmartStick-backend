@@ -215,7 +215,8 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     const telemetry = await request('/api/device/telemetry', 'POST', deviceToken, payload);
     assert.equal(telemetry.status, 200);
     assert.deepEqual(await telemetry.json(), {
-      received: true, locationReceived: true, sensorReadingsReceived: 1, alertsReceived: 1
+      received: true, locationReceived: true, sensorReadingsReceived: 1, alertsReceived: 1,
+      alertsWithRecipients: 1
     });
     const [locationUpdate, deviceUpdate, sensorUpdate, alertUpdate] = await Promise.all([
       locationEvent, deviceEvent, sensorEvent, alertEvent
@@ -589,8 +590,25 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       alerts: [{ type: 'sos', eventId: 'sos-0000000000000001' }]
     });
     assert.equal(duplicate.status, 200);
+    assert.equal((await duplicate.json()).alertsWithRecipients, 1);
     assert.equal(await Notification.countDocuments({ userId: user.id, sourceEventId: `${device._id}:sos-0000000000000001` }), 1);
     assert.equal(await SystemActivity.countDocuments({ type: 'sos', deviceId: device._id }), 1);
+    const conflictingAlert = await request('/api/device/telemetry', 'POST', deviceToken, {
+      alerts: [{ type: 'fall', eventId: 'sos-0000000000000001' }]
+    });
+    assert.equal(conflictingAlert.status, 409);
+    assert.equal((await conflictingAlert.json()).code, 'ALERT_EVENT_CONFLICT');
+    assert.equal(await SystemActivity.countDocuments({ type: 'fall', deviceId: device._id }), 0);
+    const mixedAlerts = await request('/api/device/telemetry', 'POST', deviceToken, {
+      alerts: [
+        { type: 'sos', eventId: 'sos-0000000000000001' },
+        { type: 'fall', eventId: 'fall-mixed-test' }
+      ]
+    });
+    assert.equal(mixedAlerts.status, 200);
+    const mixedAlertsResult = await mixedAlerts.json();
+    assert.equal(mixedAlertsResult.alertsReceived, 2);
+    assert.equal(mixedAlertsResult.alertsWithRecipients, 2);
     const unassignedPerson = await Person.create({ name: 'Test', surname: 'Bezovlasti' });
     const isolatedToken = randomBytes(32).toString('base64url');
     const isolatedDevice = await Device.create({
@@ -604,6 +622,46 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     })).status, 200);
     assert.equal(await Notification.countDocuments({ deviceId: isolatedDevice._id }), 0);
     assert.equal(await SystemActivity.countDocuments({ type: 'fall', deviceId: isolatedDevice._id }), 1);
+
+    const sosWithoutRecipient = { alerts: [{ type: 'sos', eventId: 'sos-0000000000000001' }] };
+    const beforeGrant = await request('/api/device/telemetry', 'POST', isolatedToken, {
+      alerts: [...sosWithoutRecipient.alerts, { type: 'fall', eventId: 'fall-mixed-no-recipient' }]
+    });
+    assert.equal(beforeGrant.status, 200);
+    const beforeGrantResult = await beforeGrant.json();
+    assert.equal(beforeGrantResult.alertsReceived, 2);
+    assert.equal(beforeGrantResult.alertsWithRecipients, 0);
+    assert.equal(await Notification.countDocuments({ deviceId: isolatedDevice._id }), 0);
+    await UserPersonAccess.create({
+      userId: user.id,
+      personId: unassignedPerson._id,
+      permissions: ['person:read', 'notification:read'],
+      grantedBy: admin.id
+    });
+    const afterGrant = await request('/api/device/telemetry', 'POST', isolatedToken, sosWithoutRecipient);
+    assert.equal(afterGrant.status, 200);
+    assert.equal((await afterGrant.json()).alertsWithRecipients, 1);
+    const afterGrantDuplicate = await request('/api/device/telemetry', 'POST', isolatedToken, sosWithoutRecipient);
+    assert.equal(afterGrantDuplicate.status, 200);
+    assert.equal((await afterGrantDuplicate.json()).alertsWithRecipients, 1);
+    assert.equal(await Notification.countDocuments({
+      userId: user.id, personId: unassignedPerson._id, deviceId: isolatedDevice._id, type: 'sos'
+    }), 1);
+    assert.equal(await SystemActivity.countDocuments({ type: 'sos', deviceId: isolatedDevice._id }), 1);
+    const newPerson = await Person.create({ name: 'Test', surname: 'Novaosoba' });
+    await UserPersonAccess.create({
+      userId: user.id,
+      personId: newPerson._id,
+      permissions: ['person:read', 'notification:read'],
+      grantedBy: admin.id
+    });
+    await Device.updateOne({ _id: isolatedDevice._id }, { assignedPersonId: newPerson._id });
+    const reassignedConflict = await request('/api/device/telemetry', 'POST', isolatedToken, sosWithoutRecipient);
+    assert.equal(reassignedConflict.status, 409);
+    assert.equal((await reassignedConflict.json()).code, 'ALERT_EVENT_CONFLICT');
+    assert.equal(await Notification.countDocuments({
+      userId: user.id, deviceId: isolatedDevice._id, type: 'sos'
+    }), 1);
 
     const sensorHistory = await request(`/api/sensors?personId=${personId}`, 'GET', userToken);
     assert.equal(sensorHistory.status, 200);

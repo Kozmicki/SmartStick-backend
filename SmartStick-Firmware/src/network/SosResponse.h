@@ -8,17 +8,23 @@
 namespace smartstick {
 namespace network {
 
-inline bool validSosResponse(const char* response, size_t length) {
-  if (response == nullptr) return false;
+enum class SosResponse { Stored, NoRecipients, Invalid };
+
+inline SosResponse parseSosResponse(const char* response, size_t length) {
+  if (response == nullptr) return SosResponse::Invalid;
   const char* end = nullptr;
   cJSON* document = cJSON_ParseWithLengthOpts(response, length + 1, &end, true);
   const cJSON* received = cJSON_GetObjectItemCaseSensitive(document, "received");
   const cJSON* alertsReceived = cJSON_GetObjectItemCaseSensitive(document, "alertsReceived");
-  const bool accepted = end == response + length && cJSON_IsObject(document) &&
+  const cJSON* alertsWithRecipients = cJSON_GetObjectItemCaseSensitive(document, "alertsWithRecipients");
+  const bool valid = end == response + length && cJSON_IsObject(document) &&
       cJSON_IsTrue(received) && cJSON_IsNumber(alertsReceived) &&
-      alertsReceived->valuedouble == 1;
+      alertsReceived->valuedouble == 1 && cJSON_IsNumber(alertsWithRecipients) &&
+      (alertsWithRecipients->valuedouble == 0 || alertsWithRecipients->valuedouble == 1);
+  const SosResponse result = !valid ? SosResponse::Invalid :
+      alertsWithRecipients->valuedouble == 1 ? SosResponse::Stored : SosResponse::NoRecipients;
   cJSON_Delete(document);
-  return accepted;
+  return result;
 }
 
 }

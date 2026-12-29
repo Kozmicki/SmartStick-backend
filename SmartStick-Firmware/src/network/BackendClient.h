@@ -7,6 +7,7 @@
 #include "gps/GpsFix.h"
 #include "navigation/RouteManager.h"
 #include "network/NetworkManager.h"
+#include "telemetry/SosQueue.h"
 
 namespace smartstick {
 namespace network {
@@ -19,7 +20,7 @@ class BackendClient {
   bool checkConnection();
   bool fetchActiveRoute(navigation::RouteManager& routeManager, bool nextPage = false);
   bool sendLocation(const gps::GpsFix& fix);
-  bool sendSos(const char* eventId);
+  telemetry::SosDelivery sendSos(const char* eventId);
   bool sendSimulatedSensors(bool gpsSimulationStarted);
   bool sendVoiceCommand(const uint8_t* audio, size_t audioLength);
 

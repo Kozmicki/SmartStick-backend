@@ -34,12 +34,12 @@ struct FakeStorage {
 };
 
 struct FakeSender {
-  bool succeeds = true;
+  SosDelivery result = SosDelivery::Stored;
   std::vector<std::string> ids;
 
-  bool sendSos(const char* id) {
+  SosDelivery sendSos(const char* id) {
     ids.emplace_back(id);
-    return succeeds;
+    return result;
   }
 };
 
@@ -60,15 +60,19 @@ int main() {
   SosQueue<FakeStorage> afterRestart(storage);
   assert(afterRestart.begin());
   assert(afterRestart.count() == 2);
-  sender.succeeds = false;
+  sender.result = SosDelivery::NoRecipients;
+  assert(afterRestart.send(true, sender) == SosSendResult::NoRecipients);
+  assert(afterRestart.count() == 2);
+  sender.result = SosDelivery::Failed;
   assert(afterRestart.send(true, sender) == SosSendResult::SendFailed);
   assert(afterRestart.count() == 2);
-  sender.succeeds = true;
+  sender.result = SosDelivery::Stored;
   assert(afterRestart.send(true, sender) == SosSendResult::Sent);
   assert(sender.ids[0] == sender.ids[1]);
+  assert(sender.ids[1] == sender.ids[2]);
   assert(sender.ids[0] == "sos-0000000000000001");
   assert(afterRestart.send(true, sender) == SosSendResult::Sent);
-  assert(sender.ids[2] == "sos-0000000000000002");
+  assert(sender.ids[3] == "sos-0000000000000002");
   assert(afterRestart.count() == 0);
 
   for (size_t index = 0; index < kMaxPendingSosEvents; ++index) {

@@ -240,15 +240,21 @@ function createDeviceTelemetryRouter(realtime) {
       })));
     }
 
+    let alertsWithRecipients = 0;
     for (const alert of body.alerts || []) {
-      await recordSystemActivity(alert.type, {
-        deviceId: device._id,
-        dedupeKey: alertActivityKey(device._id, alert.eventId)
-      });
       const recipients = await permittedAlertRecipients(device.assignedPersonId);
+      let hasStoredNotification = false;
       for (const recipient of recipients) {
         const sourceEventId = `${device._id}:${alert.eventId}`;
-        if (await Notification.exists({ userId: recipient._id, deviceId: device._id, sourceEventId })) continue;
+        const notificationKey = { userId: recipient._id, deviceId: device._id, sourceEventId };
+        const existing = await Notification.findOne(notificationKey).select('personId type');
+        if (existing) {
+          if (String(existing.personId) !== String(device.assignedPersonId) || existing.type !== alert.type) {
+            return res.status(409).json({ code: 'ALERT_EVENT_CONFLICT', poruka: 'Identifikator upozorenja već pripada drugom događaju.' });
+          }
+          hasStoredNotification = true;
+          continue;
+        }
         let notification;
         try {
           notification = await Notification.create({
@@ -263,9 +269,18 @@ function createDeviceTelemetryRouter(realtime) {
               : 'Uređaj je prijavio mogući pad. Provjerite stanje osobe.'
           });
         } catch (error) {
-          if (error.code === 11000) continue;
+          if (error.code === 11000) {
+            const duplicate = await Notification.findOne(notificationKey).select('personId type');
+            if (!duplicate) throw error;
+            if (String(duplicate.personId) !== String(device.assignedPersonId) || duplicate.type !== alert.type) {
+              return res.status(409).json({ code: 'ALERT_EVENT_CONFLICT', poruka: 'Identifikator upozorenja već pripada drugom događaju.' });
+            }
+            hasStoredNotification = true;
+            continue;
+          }
           throw error;
         }
+        hasStoredNotification = true;
         const safeNotification = {
           _id: notification._id,
           type: notification.type,
@@ -276,6 +291,11 @@ function createDeviceTelemetryRouter(realtime) {
         };
         await realtime?.publishAlert(recipient._id, device.assignedPersonId, safeNotification);
       }
+      await recordSystemActivity(alert.type, {
+        deviceId: device._id,
+        dedupeKey: alertActivityKey(device._id, alert.eventId)
+      });
+      if (hasStoredNotification) alertsWithRecipients++;
     }
 
     await realtime?.publishDevice(device.assignedPersonId, updatedDevice);
@@ -283,7 +303,8 @@ function createDeviceTelemetryRouter(realtime) {
       received: true,
       locationReceived: Boolean(body.location),
       sensorReadingsReceived: body.sensors?.length || 0,
-      alertsReceived: body.alerts?.length || 0
+      alertsReceived: body.alerts?.length || 0,
+      alertsWithRecipients
     });
   });
 

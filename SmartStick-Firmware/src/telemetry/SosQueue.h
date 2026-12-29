@@ -22,7 +22,8 @@ static_assert(sizeof(SosQueueData) == 2 + kSosIdBytes * (1 + kMaxPendingSosEvent
 
 enum class SosStorageLoad { Loaded, Missing, Error };
 enum class SosEnqueueResult { Saved, Full, Unavailable, IdExhausted };
-enum class SosSendResult { NothingToSend, Sent, SendFailed, StorageFailed };
+enum class SosDelivery { Stored, NoRecipients, Failed };
+enum class SosSendResult { NothingToSend, Sent, NoRecipients, SendFailed, StorageFailed };
 
 template <typename Storage>
 class SosQueue {
@@ -90,7 +91,9 @@ class SosQueue {
       eventId[4 + index * 2] = hex[data_.ids[0][index] >> 4];
       eventId[5 + index * 2] = hex[data_.ids[0][index] & 0x0f];
     }
-    if (!sender.sendSos(eventId)) return SosSendResult::SendFailed;
+    const SosDelivery delivery = sender.sendSos(eventId);
+    if (delivery == SosDelivery::NoRecipients) return SosSendResult::NoRecipients;
+    if (delivery != SosDelivery::Stored) return SosSendResult::SendFailed;
 
     SosQueueData next = data_;
     for (size_t index = 1; index < next.count; ++index) {
