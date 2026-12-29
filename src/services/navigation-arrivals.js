@@ -155,7 +155,13 @@ async function checkNavigationArrivals(location, realtime, sessionId) {
       if (!validPoint(routeEnd)) throw new Error('Završna točka simulirane rute nije valjana.');
       if (Math.abs(location.latitude - routeEnd.latitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE ||
           Math.abs(location.longitude - routeEnd.longitude) > FIRMWARE_COORDINATE_ROUNDING_TOLERANCE) continue;
-    } else if (distanceMeters(location, session.destination.point) > ARRIVAL_RADIUS_METERS) continue;
+    } else {
+      const distance = distanceMeters(location, session.destination.point);
+      if (location.source !== 'simulation') {
+        if (!Number.isFinite(location.accuracy) || location.accuracy < 0 ||
+            distance + location.accuracy > ARRIVAL_RADIUS_METERS) continue;
+      } else if (distance > ARRIVAL_RADIUS_METERS) continue;
+    }
 
     const sourceEventId = `navigation-arrival:${session._id}`;
     context ||= await getNotificationContext(location);

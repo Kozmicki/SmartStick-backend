@@ -312,19 +312,60 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       userId: user.id, deviceId: device._id, sourceEventId: `navigation-departure:${deviceArrivalSession._id}`
     }), 1);
 
+    for (const location of [
+      deviceArrivalDestination,
+      { ...deviceArrivalDestination, accuracy: 50.001 },
+      { latitude: deviceArrivalDestination.latitude - 0.00036,
+        longitude: deviceArrivalDestination.longitude, accuracy: 15 }
+    ]) {
+      assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, { location })).status, 200);
+      assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'planned');
+      assert.equal(await Notification.countDocuments({
+        userId: user.id, deviceId: device._id, sourceEventId: `navigation-arrival:${deviceArrivalSession._id}`
+      }), 0);
+    }
+
     const arrivalAlertEvent = nextEvent(caregiver, 'alert:new');
     const arrivalLocationEvent = nextEvent(caregiver, 'location:update');
-    const arrived = await request('/api/device/telemetry', 'POST', deviceToken, { location: deviceArrivalDestination });
+    const accurateArrival = {
+      latitude: deviceArrivalDestination.latitude - 0.00036,
+      longitude: deviceArrivalDestination.longitude,
+      accuracy: 5
+    };
+    const arrived = await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: accurateArrival
+    });
     assert.equal(arrived.status, 200);
     const [arrivalAlert, arrivalLocation] = await Promise.all([arrivalAlertEvent, arrivalLocationEvent]);
     assert.equal(arrivalAlert.notification.type, 'navigation_arrival');
     assert.equal(arrivalAlert.notification.title, 'Uređaj je stigao na odredište');
     assert.equal(arrivalAlert.notification.message,
       'Uređaj realtime-test (serijski broj realtime-test); osoba Marko Marić; ruta Polazište testa → Odredište za provjeru dolaska.');
-    assert.equal(arrivalLocation.location.latitude, deviceArrivalDestination.latitude);
+    assert.equal(arrivalLocation.location.latitude, accurateArrival.latitude);
     assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'finished');
     assert.equal(await Notification.countDocuments({
       userId: user.id, deviceId: device._id, sourceEventId: `navigation-arrival:${deviceArrivalSession._id}`
+    }), 1);
+
+    const boundarySession = await NavigationSession.create({
+      userId: user.id,
+      personId: person._id,
+      origin: { point: payload.location, timestamp: new Date(), source: 'device' },
+      destination: { point: deviceArrivalDestination, label: 'Granica dolaska' },
+      status: 'planned',
+      route: {
+        points: [payload.location, deviceArrivalDestination],
+        distanceMeters: 100,
+        durationSeconds: 60,
+        calculatedAt: new Date()
+      }
+    });
+    assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { ...deviceArrivalDestination, accuracy: 50 }
+    })).status, 200);
+    assert.equal((await NavigationSession.findById(boundarySession._id)).status, 'finished');
+    assert.equal(await Notification.countDocuments({
+      userId: user.id, deviceId: device._id, sourceEventId: `navigation-arrival:${boundarySession._id}`
     }), 1);
 
     const disconnectedRoute = await NavigationSession.create({
