@@ -335,6 +335,10 @@ Pripremljen je zaseban NVS red za najviše 16 SOS događaja. Svaki dobiva trajno
 
 Kad je backend dostupan, firmware pokušava poslati najstariji događaj najviše jednom u pet sekundi. Uklanja ga tek nakon što backend potvrdi da je obavijest spremljena barem jednom trenutačno ovlaštenom skrbniku i nakon uspješnog spremanja promjene u NVS. Bez skrbnika događaj ostaje u redu, a ostala komunikacija može nastaviti raditi. Ako se potvrda izgubi, slanje se može ponoviti; potvrda spremljene obavijesti **ne potvrđuje da ju je skrbnik primio ili pročitao**. Stariji backend bez polja `alertsWithRecipients` ne daje potrebnu potvrdu, pa novi firmware zadržava događaj; stariji firmware može ukloniti događaj i bez skrbnika. Potrebno je ažurirati obje komponente. Za vrijeme glasovnog zadatka slanje čeka. SOS red nije testiran na fizičkom NVS-u, prekidu napajanja ili stvarnoj isporuci i ne smije se koristiti za hitne situacije.
 
+SOS se veže uz posljednju potvrđenu osobu i jedinstveni ID pojedine dodjele iz statusa backenda. Ako je dodjela promijenjena, uključujući povratak istoj osobi, događaj ostaje blokiran. Događaj bez potvrđene dodjele također ostaje blokiran; pri migraciji NVS formata 1 u 2 stari se događaji čuvaju kao nevezani. Prvi blokirani događaj zadržava i sve kasnije u FIFO redu. Administratorsko razrješenje još ne postoji. Postojeću dodjelu bez ID-a administrator mora ponovno spremiti; do tada novi SOS nema pouzdanu potvrdu dodjele. Postupak ne briše NVS automatski.
+
+Najprije ažurirati backend, zatim firmware: ažurirani backend odbija stari SOS bez ID-a, a novi firmware sa starim backendom nema potvrdu dodjele. SOS nije dostupan tijekom prijelaza. Ako je uređaj fizički predan drugoj osobi bez promjene dodjele ili prije nego što uređaj sazna za nju, sustav ne može sam otkriti tko ga koristi. Zahtjev prihvaćen neposredno prije promjene može završiti obradu nakon promjene.
+
 Host provjere, iz direktorija `SmartStick-Firmware/`:
 
 ```sh

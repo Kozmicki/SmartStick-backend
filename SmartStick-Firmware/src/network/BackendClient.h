@@ -17,10 +17,10 @@ class BackendClient {
   explicit BackendClient(const NetworkManager& networkManager);
 
   bool begin();
-  bool checkConnection();
+  bool checkConnection(char* assignedPersonId, char* assignmentId);
   bool fetchActiveRoute(navigation::RouteManager& routeManager, bool nextPage = false);
   bool sendLocation(const gps::GpsFix& fix);
-  telemetry::SosDelivery sendSos(const char* eventId);
+  telemetry::SosDelivery sendSos(const char* eventId, const char* personId, const char* assignmentId);
   bool sendSimulatedSensors(bool gpsSimulationStarted);
   bool sendVoiceCommand(const uint8_t* audio, size_t audioLength);
 

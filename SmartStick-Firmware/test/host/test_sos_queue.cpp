@@ -36,9 +36,11 @@ struct FakeStorage {
 struct FakeSender {
   SosDelivery result = SosDelivery::Stored;
   std::vector<std::string> ids;
+  std::vector<std::string> people;
 
-  SosDelivery sendSos(const char* id) {
+  SosDelivery sendSos(const char* id, const char* personId, const char*) {
     ids.emplace_back(id);
+    people.emplace_back(personId);
     return result;
   }
 };
@@ -52,6 +54,11 @@ int main() {
   assert(queue.begin());
   assert(queue.count() == 0);
   assert(queue.send(true, sender) == SosSendResult::NothingToSend);
+  const char personA[] = "0123456789abcdef01234567";
+  const char personB[] = "fedcba9876543210fedcba98";
+  const char assignmentA[] = "aaaaaaaaaaaaaaaaaaaaaaaa";
+  const char assignmentB[] = "bbbbbbbbbbbbbbbbbbbbbbbb";
+  assert(queue.setPerson(personA, assignmentA));
   assert(queue.enqueue() == SosEnqueueResult::Saved);
   assert(queue.enqueue() == SosEnqueueResult::Saved);
   assert(queue.send(false, sender) == SosSendResult::NothingToSend);
@@ -71,6 +78,7 @@ int main() {
   assert(sender.ids[0] == sender.ids[1]);
   assert(sender.ids[1] == sender.ids[2]);
   assert(sender.ids[0] == "sos-0000000000000001");
+  assert(sender.people[0] == personA);
   assert(afterRestart.send(true, sender) == SosSendResult::Sent);
   assert(sender.ids[3] == "sos-0000000000000002");
   assert(afterRestart.count() == 0);
@@ -104,18 +112,18 @@ int main() {
   assert(!unavailable.begin());
   assert(unavailable.enqueue() == SosEnqueueResult::Unavailable);
   storage.failLoad = false;
-  storage.data.version = 2;
+  storage.data.version = 3;
   assert(!unavailable.begin());
-  storage.data.version = 1;
+  storage.data.version = 2;
   storage.data.count = kMaxPendingSosEvents + 1;
   assert(!unavailable.begin());
   storage.data = full;
-  std::memcpy(storage.data.ids[1], storage.data.ids[0], kSosIdBytes);
+  std::memcpy(storage.data.events[1].id, storage.data.events[0].id, kSosIdBytes);
   assert(!unavailable.begin());
 
   FakeStorage exhaustedStorage;
   exhaustedStorage.exists = true;
-  exhaustedStorage.data.version = 1;
+  exhaustedStorage.data.version = 2;
   std::memset(exhaustedStorage.data.lastId, 0xff, kSosIdBytes);
   SosQueue<FakeStorage> exhaustedQueue(exhaustedStorage);
   assert(exhaustedQueue.begin());
@@ -125,6 +133,7 @@ int main() {
   FakeStorage uncertainStorage;
   SosQueue<FakeStorage> uncertain(uncertainStorage);
   assert(uncertain.begin());
+  assert(uncertain.setPerson(personA, assignmentA));
   uncertainStorage.failSave = true;
   uncertainStorage.saveDespiteFailure = true;
   assert(uncertain.enqueue() == SosEnqueueResult::Unavailable);
@@ -136,6 +145,36 @@ int main() {
   assert(afterUncertainSave.enqueue() == SosEnqueueResult::Saved);
   assert(afterUncertainSave.send(true, sender) == SosSendResult::Sent);
   assert(sender.ids.back() == "sos-0000000000000002");
+
+  FakeStorage reassignedStorage;
+  SosQueue<FakeStorage> reassigned(reassignedStorage);
+  assert(reassigned.begin());
+  assert(reassigned.setPerson(personA, assignmentA));
+  assert(reassigned.enqueue() == SosEnqueueResult::Saved);
+  assert(reassigned.setPerson(personB, assignmentB));
+  const size_t beforeBlocked = sender.ids.size();
+  assert(reassigned.send(true, sender) == SosSendResult::AssignmentMismatch);
+  assert(sender.ids.size() == beforeBlocked);
+  SosQueue<FakeStorage> reassignedRestart(reassignedStorage);
+  assert(reassignedRestart.begin());
+  assert(reassignedRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
+  assert(reassignedRestart.setPerson(personA, assignmentB));
+  assert(reassignedRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
+  assert(reassignedRestart.setPerson(personA, assignmentA));
+  sender.result = SosDelivery::AssignmentMismatch;
+  assert(reassignedRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
+  assert(reassignedRestart.count() == 1);
+  sender.result = SosDelivery::Stored;
+  assert(reassignedRestart.send(true, sender) == SosSendResult::Sent);
+  assert(sender.people.back() == personA);
+
+  FakeStorage unboundStorage;
+  SosQueue<FakeStorage> unbound(unboundStorage);
+  assert(unbound.begin());
+  assert(unbound.enqueue() == SosEnqueueResult::SavedUnbound);
+  assert(unbound.setPerson(personA, assignmentA));
+  assert(unbound.send(true, sender) == SosSendResult::Unbound);
+  assert(unbound.count() == 1);
 
   std::cout << "Host test trajnog SOS reda je prošao.\n";
 }

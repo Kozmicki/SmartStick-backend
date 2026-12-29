@@ -351,7 +351,13 @@ void loop() {
        now - lastBackendCheckAt >= smartstick::config::kBackendCheckIntervalMs)) {
     lastBackendCheckAt = now;
     backendCheckAttempted = true;
-    backendConnected = backendClient.checkConnection();
+    char assignedPersonId[smartstick::telemetry::kSosPersonIdLength + 1] = {};
+    char assignmentId[smartstick::telemetry::kSosPersonIdLength + 1] = {};
+    backendConnected = backendClient.checkConnection(assignedPersonId, assignmentId);
+    if (backendConnected && assignedPersonId[0] != '\0' && sosQueue.ready() &&
+        !sosQueue.setPerson(assignedPersonId, assignmentId)) {
+      smartstick::logging::error("Dodjelu nije moguće spremiti u SOS red; SOS je zaustavljen.");
+    }
     if (!backendConnected) navigationSignal.clear();
   }
 
@@ -467,6 +473,11 @@ void loop() {
     if (sosResult == smartstick::telemetry::SosSendResult::SendFailed) {
       backendConnected = false;
       navigationSignal.clear();
+    } else if (sosResult == smartstick::telemetry::SosSendResult::AssignmentMismatch) {
+      backendCheckAttempted = false;
+      smartstick::logging::warning("SOS pripada prethodnoj dodjeli; događaj ostaje u redu.");
+    } else if (sosResult == smartstick::telemetry::SosSendResult::Unbound) {
+      smartstick::logging::warning("SOS nema potvrđenu osobu; događaj ostaje u redu.");
     } else if (sosResult == smartstick::telemetry::SosSendResult::StorageFailed) {
       smartstick::logging::error(
           "SOS red nije moguće spremiti; slanje je zaustavljeno do ponovnog pokretanja.");

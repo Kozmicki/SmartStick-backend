@@ -53,10 +53,14 @@ int main() {
   using namespace smartstick::telemetry;
   NvsSosStorage storage;
   SosQueueData data = {};
-  data.version = 1;
+  data.version = 2;
   data.lastId[kSosIdBytes - 1] = 1;
   data.count = 1;
-  std::memcpy(data.ids[0], data.lastId, kSosIdBytes);
+  std::memcpy(data.events[0].id, data.lastId, kSosIdBytes);
+  std::strcpy(data.lastPersonId, "0123456789abcdef01234567");
+  std::strcpy(data.events[0].personId, data.lastPersonId);
+  std::strcpy(data.lastAssignmentId, "aaaaaaaaaaaaaaaaaaaaaaaa");
+  std::strcpy(data.events[0].assignmentId, data.lastAssignmentId);
   SosQueueData loaded = {};
   assert(storage.load(loaded) == SosStorageLoad::Missing);
   assert(storage.save(data));
@@ -78,6 +82,45 @@ int main() {
   assert(storage.load(loaded) == SosStorageLoad::Error);
   saved.resize(sizeof(data) + 1);
   assert(storage.load(loaded) == SosStorageLoad::Error);
+
+  saved.assign(2 + kSosIdBytes * (1 + kMaxPendingSosEvents), 0);
+  saved[0] = 1;
+  saved[1] = 1;
+  saved[2 + kSosIdBytes - 1] = 7;
+  saved[2 + 2 * kSosIdBytes - 1] = 7;
+  assert(storage.load(loaded) == SosStorageLoad::Legacy);
+  assert(loaded.version == 2 && loaded.count == 1);
+  assert(loaded.events[0].id[kSosIdBytes - 1] == 7);
+  assert(loaded.events[0].personId[0] == '\0');
+  failCommit = true;
+  SosQueue<NvsSosStorage> failedMigration(storage);
+  assert(!failedMigration.begin());
+  assert(saved.size() == 2 + kSosIdBytes * (1 + kMaxPendingSosEvents));
+  failCommit = false;
+  SosQueue<NvsSosStorage> migrated(storage);
+  assert(migrated.begin());
+  assert(migrated.count() == 1);
+  assert(saved.size() == sizeof(SosQueueData));
+  assert(migrated.setPerson("0123456789abcdef01234567", "aaaaaaaaaaaaaaaaaaaaaaaa"));
+  struct Sender {
+    SosDelivery sendSos(const char*, const char*, const char*) {
+      assert(false);
+      return SosDelivery::Failed;
+    }
+  } sender;
+  assert(migrated.send(true, sender) == SosSendResult::Unbound);
+  assert(migrated.count() == 1);
+
+  saved.assign(2 + kSosIdBytes * (1 + kMaxPendingSosEvents), 0);
+  saved[0] = 1;
+  saved[2 + kSosIdBytes - 1] = 7;
+  SosQueue<NvsSosStorage> emptyMigration(storage);
+  assert(emptyMigration.begin());
+  assert(emptyMigration.count() == 0);
+  assert(emptyMigration.setPerson("0123456789abcdef01234567", "aaaaaaaaaaaaaaaaaaaaaaaa"));
+  assert(emptyMigration.enqueue() == SosEnqueueResult::Saved);
+  assert(storage.load(loaded) == SosStorageLoad::Loaded);
+  assert(loaded.events[0].id[kSosIdBytes - 1] == 8);
 
   std::cout << "Host test SOS NVS adaptera je prošao.\n";
 }

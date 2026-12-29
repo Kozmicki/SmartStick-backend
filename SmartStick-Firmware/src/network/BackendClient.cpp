@@ -285,7 +285,13 @@ bool BackendClient::begin() {
   return true;
 }
 
-bool BackendClient::checkConnection() {
+bool BackendClient::checkConnection(char* assignedPersonId, char* assignmentId) {
+  if (assignedPersonId == nullptr || assignmentId == nullptr) {
+    logging::error("Nije moguće pohraniti dodjelu uređaja.");
+    return false;
+  }
+  assignedPersonId[0] = '\0';
+  assignmentId[0] = '\0';
   if (!configured_ || !networkManager_.isConnected()) {
     return false;
   }
@@ -301,6 +307,9 @@ bool BackendClient::checkConnection() {
     return false;
   }
   if (responseCode == 200) {
+    if (!parseAssignedPerson(response, responseLength, assignedPersonId, assignmentId)) {
+      logging::warning("Dodjela uređaja nije potvrđena; SOS bez pouzdane dodjele ostaje u redu.");
+    }
     logging::info(
         "Veza s lokalnim poslužiteljem i autentifikacija uređaja su potvrđene.");
     return true;
@@ -522,12 +531,14 @@ bool BackendClient::sendLocation(const gps::GpsFix& fix) {
   return false;
 }
 
-telemetry::SosDelivery BackendClient::sendSos(const char* eventId) {
+telemetry::SosDelivery BackendClient::sendSos(
+    const char* eventId, const char* personId, const char* assignmentId) {
   if (!configured_ || !networkManager_.isConnected()) {
     logging::warning("SOS događaj nije poslan jer veza nije dostupna.");
     return telemetry::SosDelivery::Failed;
   }
-  if (eventId == nullptr || std::strlen(eventId) != 20 ||
+  if (!telemetry::validSosPersonId(personId) || !telemetry::validSosPersonId(assignmentId) ||
+      eventId == nullptr || std::strlen(eventId) != 20 ||
       std::strncmp(eventId, "sos-", 4) != 0) {
     logging::error("Identifikator SOS događaja nije valjan.");
     return telemetry::SosDelivery::Failed;
@@ -540,10 +551,11 @@ telemetry::SosDelivery BackendClient::sendSos(const char* eventId) {
     }
   }
 
-  char payload[96];
+  char payload[160];
   const int payloadLength = std::snprintf(
       payload, sizeof(payload),
-      "{\"alerts\":[{\"type\":\"sos\",\"eventId\":\"%s\"}]}", eventId);
+      "{\"alerts\":[{\"type\":\"sos\",\"eventId\":\"%s\",\"personId\":\"%s\",\"assignmentId\":\"%s\"}]}",
+      eventId, personId, assignmentId);
   if (payloadLength < 0 || static_cast<size_t>(payloadLength) >= sizeof(payload)) {
     logging::error("SOS zahtjev je predugačak.");
     return telemetry::SosDelivery::Failed;
@@ -559,6 +571,16 @@ telemetry::SosDelivery BackendClient::sendSos(const char* eventId) {
     return telemetry::SosDelivery::Failed;
   }
   if (responseCode != 200) {
+    if (responseCode == 409) {
+      cJSON* document = cJSON_ParseWithLength(response, responseLength);
+      const char* code = getString(document, "code");
+      const bool changed = code != nullptr && std::strcmp(code, "SOS_ASSIGNMENT_CHANGED") == 0;
+      cJSON_Delete(document);
+      if (changed) {
+        logging::warning("Dodjela uređaja se promijenila; SOS ostaje u redu.");
+        return telemetry::SosDelivery::AssignmentMismatch;
+      }
+    }
     char message[96];
     std::snprintf(message, sizeof(message),
                   "SOS događaj nije prihvaćen; HTTP rezultat: %d.", responseCode);

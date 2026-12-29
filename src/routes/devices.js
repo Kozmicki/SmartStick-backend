@@ -1,5 +1,6 @@
 const express = require('express');
 const { createHash, randomBytes } = require('node:crypto');
+const mongoose = require('mongoose');
 const Device = require('../models/device');
 const Person = require('../models/person');
 const { requireAuth, requireRole } = require('../middleware/auth');
@@ -114,9 +115,22 @@ router.put('/:id/person', requireRole('admin'), async (req, res) => {
   if (personId !== null && !await Person.exists({ _id: personId, isActive: true })) {
     return res.status(404).json({ poruka: 'Aktivna osoba nije pronađena.' });
   }
-  const update = personId === null ? { $unset: { assignedPersonId: 1 } } : { $set: { assignedPersonId: personId } };
-  const device = await Device.findOneAndUpdate({ _id: req.params.id, isActive: true }, update, { returnDocument: 'after', runValidators: true });
-  if (!device) return res.status(404).json({ poruka: 'Aktivni uređaj nije pronađen.' });
+  const current = await Device.findOne({ _id: req.params.id, isActive: true });
+  if (!current) return res.status(404).json({ poruka: 'Aktivni uređaj nije pronađen.' });
+  const samePerson = personId !== null && String(current.assignedPersonId) === personId.toLowerCase();
+  const update = personId === null
+    ? { $unset: { assignedPersonId: 1, assignmentId: 1 } }
+    : { $set: {
+      assignedPersonId: personId,
+      assignmentId: samePerson && current.assignmentId ? current.assignmentId : new mongoose.Types.ObjectId()
+    } };
+  const device = await Device.findOneAndUpdate({
+    _id: current._id,
+    isActive: true,
+    assignedPersonId: current.assignedPersonId === undefined ? { $exists: false } : current.assignedPersonId,
+    assignmentId: current.assignmentId === undefined ? { $exists: false } : current.assignmentId
+  }, update, { returnDocument: 'after', runValidators: true });
+  if (!device) return res.status(409).json({ poruka: 'Dodjela uređaja se promijenila; pokušajte ponovno.' });
   res.json({ device });
 });
 

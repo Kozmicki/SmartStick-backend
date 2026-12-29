@@ -68,7 +68,13 @@ test('povezivanja, zasebne ovlasti i opoziv privole uz MongoDB', {
     assert.equal(storedDevice.tokenHash, createHash('sha256').update(created.token).digest('hex'));
     assert.notEqual(storedDevice.tokenHash, created.token);
 
-    assert.equal((await request(`/api/devices/${deviceId}/person`, 'PUT', adminToken, { personId })).status, 200);
+    const firstAssignment = await request(`/api/devices/${deviceId}/person`, 'PUT', adminToken, { personId });
+    assert.equal(firstAssignment.status, 200);
+    const firstAssignmentId = (await firstAssignment.json()).device.assignmentId;
+    assert.match(firstAssignmentId, /^[0-9a-f]{24}$/);
+    const sameAssignment = await request(`/api/devices/${deviceId}/person`, 'PUT', adminToken, { personId });
+    assert.equal(sameAssignment.status, 200);
+    assert.equal((await sameAssignment.json()).device.assignmentId, firstAssignmentId);
     const second = await request('/api/devices', 'POST', adminToken, { deviceId: 'stap-2', serialNumber: 'serijski-2' });
     const secondId = (await second.json()).device._id;
     assert.equal((await request(`/api/devices/${secondId}/person`, 'PUT', adminToken, { personId })).status, 409);
@@ -149,6 +155,8 @@ test('povezivanja, zasebne ovlasti i opoziv privole uz MongoDB', {
       request(`/api/devices/${secondId}/person`, 'PUT', adminToken, { personId })
     ]);
     assert.deepEqual(simultaneousLinks.map((response) => response.status).sort(), [200, 409]);
+    const successfulAssignment = simultaneousLinks.find((response) => response.status === 200);
+    assert.notEqual((await successfulAssignment.json()).device.assignmentId, firstAssignmentId);
   } finally {
     if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     await mongoose.connection.dropDatabase();

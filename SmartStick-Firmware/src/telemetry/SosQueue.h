@@ -10,20 +10,39 @@ namespace telemetry {
 
 constexpr size_t kMaxPendingSosEvents = 16;
 constexpr size_t kSosIdBytes = 8;
+constexpr size_t kSosPersonIdLength = 24;
+
+struct SosEvent {
+  uint8_t id[kSosIdBytes];
+  char personId[kSosPersonIdLength + 1];
+  char assignmentId[kSosPersonIdLength + 1];
+};
 
 struct SosQueueData {
   uint8_t version;
   uint8_t count;
   uint8_t lastId[kSosIdBytes];
-  uint8_t ids[kMaxPendingSosEvents][kSosIdBytes];
+  char lastPersonId[kSosPersonIdLength + 1];
+  char lastAssignmentId[kSosPersonIdLength + 1];
+  SosEvent events[kMaxPendingSosEvents];
 };
-static_assert(sizeof(SosQueueData) == 2 + kSosIdBytes * (1 + kMaxPendingSosEvents),
+static_assert(sizeof(SosQueueData) == 2 + kSosIdBytes + 2 * (kSosPersonIdLength + 1) +
+              kMaxPendingSosEvents * (kSosIdBytes + 2 * (kSosPersonIdLength + 1)),
               "Neispravan format trajnog SOS reda.");
 
-enum class SosStorageLoad { Loaded, Missing, Error };
-enum class SosEnqueueResult { Saved, Full, Unavailable, IdExhausted };
-enum class SosDelivery { Stored, NoRecipients, Failed };
-enum class SosSendResult { NothingToSend, Sent, NoRecipients, SendFailed, StorageFailed };
+inline bool validSosPersonId(const char* value) {
+  if (value == nullptr) return false;
+  for (size_t index = 0; index < kSosPersonIdLength; ++index) {
+    const char digit = value[index];
+    if (!((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f'))) return false;
+  }
+  return value[kSosPersonIdLength] == '\0';
+}
+
+enum class SosStorageLoad { Loaded, Legacy, Missing, Error };
+enum class SosEnqueueResult { Saved, SavedUnbound, Full, Unavailable, IdExhausted };
+enum class SosDelivery { Stored, NoRecipients, AssignmentMismatch, Failed };
+enum class SosSendResult { NothingToSend, Sent, NoRecipients, Unbound, AssignmentMismatch, SendFailed, StorageFailed };
 
 template <typename Storage>
 class SosQueue {
@@ -37,18 +56,26 @@ class SosQueue {
     const SosStorageLoad result = storage_.load(loaded);
     if (result == SosStorageLoad::Error) return false;
     if (result == SosStorageLoad::Missing) {
-      loaded.version = 1;
-    } else if (loaded.version != 1 || loaded.count > kMaxPendingSosEvents) {
+      loaded.version = 2;
+    } else if (loaded.version != 2 || loaded.count > kMaxPendingSosEvents) {
       return false;
     }
+    if ((loaded.lastPersonId[0] == '\0') != (loaded.lastAssignmentId[0] == '\0') ||
+        (loaded.lastPersonId[0] != '\0' &&
+         (!validSosPersonId(loaded.lastPersonId) || !validSosPersonId(loaded.lastAssignmentId)))) return false;
     const uint8_t zeroId[kSosIdBytes] = {};
     for (size_t index = 0; index < loaded.count; ++index) {
-      if (std::memcmp(loaded.ids[index], zeroId, kSosIdBytes) == 0 ||
-          std::memcmp(loaded.ids[index], loaded.lastId, kSosIdBytes) > 0 ||
-          (index > 0 && std::memcmp(loaded.ids[index - 1], loaded.ids[index], kSosIdBytes) >= 0)) {
+      const SosEvent& event = loaded.events[index];
+      if (std::memcmp(event.id, zeroId, kSosIdBytes) == 0 ||
+          std::memcmp(event.id, loaded.lastId, kSosIdBytes) > 0 ||
+          (index > 0 && std::memcmp(loaded.events[index - 1].id, event.id, kSosIdBytes) >= 0) ||
+          ((event.personId[0] == '\0') != (event.assignmentId[0] == '\0')) ||
+          (event.personId[0] != '\0' &&
+           (!validSosPersonId(event.personId) || !validSosPersonId(event.assignmentId)))) {
         return false;
       }
     }
+    if (result == SosStorageLoad::Legacy && !storage_.save(loaded)) return false;
     data_ = loaded;
     ready_ = true;
     return true;
@@ -56,6 +83,21 @@ class SosQueue {
 
   bool ready() const { return ready_; }
   size_t count() const { return data_.count; }
+
+  bool setPerson(const char* personId, const char* assignmentId) {
+    if (!ready_ || !validSosPersonId(personId) || !validSosPersonId(assignmentId)) return false;
+    if (std::strcmp(data_.lastPersonId, personId) == 0 &&
+        std::strcmp(data_.lastAssignmentId, assignmentId) == 0) return true;
+    SosQueueData next = data_;
+    std::memcpy(next.lastPersonId, personId, sizeof(next.lastPersonId));
+    std::memcpy(next.lastAssignmentId, assignmentId, sizeof(next.lastAssignmentId));
+    if (!storage_.save(next)) {
+      ready_ = false;
+      return false;
+    }
+    data_ = next;
+    return true;
+  }
 
   SosEnqueueResult enqueue() {
     if (!ready_) return SosEnqueueResult::Unavailable;
@@ -70,37 +112,47 @@ class SosQueue {
       }
     }
     if (!incremented) return SosEnqueueResult::IdExhausted;
-    std::memcpy(next.ids[next.count], next.lastId, kSosIdBytes);
+    std::memcpy(next.events[next.count].id, next.lastId, kSosIdBytes);
+    std::memcpy(next.events[next.count].personId, next.lastPersonId, sizeof(next.lastPersonId));
+    std::memcpy(next.events[next.count].assignmentId, next.lastAssignmentId, sizeof(next.lastAssignmentId));
     ++next.count;
     if (!storage_.save(next)) {
       ready_ = false;
       return SosEnqueueResult::Unavailable;
     }
     data_ = next;
-    return SosEnqueueResult::Saved;
+    return next.lastPersonId[0] == '\0' ? SosEnqueueResult::SavedUnbound : SosEnqueueResult::Saved;
   }
 
   template <typename Sender>
   SosSendResult send(bool online, Sender& sender) {
     if (!ready_) return SosSendResult::StorageFailed;
     if (!online || data_.count == 0) return SosSendResult::NothingToSend;
+    const SosEvent& event = data_.events[0];
+    if (event.personId[0] == '\0') return SosSendResult::Unbound;
+    if (data_.lastPersonId[0] != '\0' &&
+        (std::strcmp(event.personId, data_.lastPersonId) != 0 ||
+         std::strcmp(event.assignmentId, data_.lastAssignmentId) != 0)) {
+      return SosSendResult::AssignmentMismatch;
+    }
 
     const char hex[] = "0123456789abcdef";
     char eventId[4 + 2 * kSosIdBytes + 1] = "sos-";
     for (size_t index = 0; index < kSosIdBytes; ++index) {
-      eventId[4 + index * 2] = hex[data_.ids[0][index] >> 4];
-      eventId[5 + index * 2] = hex[data_.ids[0][index] & 0x0f];
+      eventId[4 + index * 2] = hex[event.id[index] >> 4];
+      eventId[5 + index * 2] = hex[event.id[index] & 0x0f];
     }
-    const SosDelivery delivery = sender.sendSos(eventId);
+    const SosDelivery delivery = sender.sendSos(eventId, event.personId, event.assignmentId);
     if (delivery == SosDelivery::NoRecipients) return SosSendResult::NoRecipients;
+    if (delivery == SosDelivery::AssignmentMismatch) return SosSendResult::AssignmentMismatch;
     if (delivery != SosDelivery::Stored) return SosSendResult::SendFailed;
 
     SosQueueData next = data_;
     for (size_t index = 1; index < next.count; ++index) {
-      std::memcpy(next.ids[index - 1], next.ids[index], kSosIdBytes);
+      next.events[index - 1] = next.events[index];
     }
     --next.count;
-    std::memset(next.ids[next.count], 0, kSosIdBytes);
+    next.events[next.count] = {};
     if (!storage_.save(next)) {
       ready_ = false;
       return SosSendResult::StorageFailed;

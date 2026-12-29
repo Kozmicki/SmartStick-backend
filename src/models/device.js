@@ -11,6 +11,7 @@ const deviceSchema = new mongoose.Schema({
   serialNumber: { type: String, required: true, trim: true, maxlength: 100, unique: true },
   tokenHash: { type: String, required: true, select: false, unique: true },
   assignedPersonId: { type: mongoose.Schema.Types.ObjectId, ref: 'Person' },
+  assignmentId: { type: mongoose.Schema.Types.ObjectId },
   firmwareVersion: { type: String, trim: true, maxlength: 100 },
   configuration: { type: deviceConfigurationSchema, default: () => ({}) },
   batteryLevel: { type: Number, min: 0, max: 100 },

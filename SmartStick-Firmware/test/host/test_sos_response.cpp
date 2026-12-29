@@ -24,5 +24,14 @@ int main() {
   const char embeddedNull[] = "{\"received\":true,\"alertsReceived\":1,\"alertsWithRecipients\":1}\0x";
   assert(parseSosResponse(embeddedNull, sizeof(embeddedNull) - 1) == SosResponse::Invalid);
   assert(parseSosResponse(nullptr, 0) == SosResponse::Invalid);
+  char personId[smartstick::telemetry::kSosPersonIdLength + 1] = {};
+  char assignmentId[smartstick::telemetry::kSosPersonIdLength + 1] = {};
+  const char assignment[] = "{\"assignedPersonId\":\"0123456789abcdef01234567\",\"assignmentId\":\"aaaaaaaaaaaaaaaaaaaaaaaa\"}";
+  assert(smartstick::network::parseAssignedPerson(assignment, std::strlen(assignment), personId, assignmentId));
+  assert(std::strcmp(personId, "0123456789abcdef01234567") == 0);
+  assert(std::strcmp(assignmentId, "aaaaaaaaaaaaaaaaaaaaaaaa") == 0);
+  const char invalidAssignment[] = "{\"assignedPersonId\":\"not-a-person\"}";
+  assert(!smartstick::network::parseAssignedPerson(invalidAssignment, std::strlen(invalidAssignment), personId, assignmentId));
+  assert(!smartstick::network::parseAssignedPerson(valid, std::strlen(valid), personId, assignmentId));
   std::cout << "Host test SOS potvrde je prošao.\n";
 }

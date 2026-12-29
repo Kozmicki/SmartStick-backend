@@ -138,7 +138,8 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       deviceId: 'realtime-test',
       serialNumber: 'realtime-test',
       tokenHash: createHash('sha256').update(deviceToken).digest('hex'),
-      assignedPersonId: person._id
+      assignedPersonId: person._id,
+      assignmentId: new mongoose.Types.ObjectId()
     });
     assert.equal((await request('/api/device/config', 'GET', null)).status, 401);
     const defaultConfiguration = await request('/api/device/config', 'GET', deviceToken);
@@ -151,7 +152,10 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(await SystemActivity.countDocuments({ type: 'device_online', deviceId: device._id }), 1);
     const deviceStatus = await request('/api/device/status', 'GET', deviceToken);
     assert.equal(deviceStatus.status, 200);
-    assert.equal((await deviceStatus.json()).status, 'online');
+    const deviceStatusBody = await deviceStatus.json();
+    assert.equal(deviceStatusBody.status, 'online');
+    assert.equal(deviceStatusBody.assignedPersonId, String(person._id));
+    assert.equal(deviceStatusBody.assignmentId, String(device.assignmentId));
     const changedConfiguration = await request(`/api/devices/${device.id}/config`, 'PATCH', adminToken, {
       telemetryIntervalSeconds: 45,
       gpsIntervalSeconds: 60,
@@ -206,7 +210,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       location: { latitude: 43.05315, longitude: 17.4332, accuracy: 8, speed: 10 },
       batteryLevel: 82,
       sensors: [{ type: 'heart_rate', value: 76, unit: 'bpm' }],
-      alerts: [{ type: 'sos', eventId: 'sos-0000000000000001' }]
+      alerts: [{ type: 'sos', eventId: 'sos-0000000000000001', personId: String(person._id), assignmentId: String(device.assignmentId) }]
     };
     const locationEvent = nextEvent(caregiver, 'location:update');
     const deviceEvent = nextEvent(caregiver, 'device:update');
@@ -587,7 +591,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     await simulatedWatcher.close();
 
     const duplicate = await request('/api/device/telemetry', 'POST', deviceToken, {
-      alerts: [{ type: 'sos', eventId: 'sos-0000000000000001' }]
+      alerts: [{ type: 'sos', eventId: 'sos-0000000000000001', personId: String(person._id), assignmentId: String(device.assignmentId) }]
     });
     assert.equal(duplicate.status, 200);
     assert.equal((await duplicate.json()).alertsWithRecipients, 1);
@@ -601,7 +605,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(await SystemActivity.countDocuments({ type: 'fall', deviceId: device._id }), 0);
     const mixedAlerts = await request('/api/device/telemetry', 'POST', deviceToken, {
       alerts: [
-        { type: 'sos', eventId: 'sos-0000000000000001' },
+        { type: 'sos', eventId: 'sos-0000000000000001', personId: String(person._id), assignmentId: String(device.assignmentId) },
         { type: 'fall', eventId: 'fall-mixed-test' }
       ]
     });
@@ -615,7 +619,8 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       deviceId: 'bez-skrbnika',
       serialNumber: 'bez-skrbnika',
       tokenHash: createHash('sha256').update(isolatedToken).digest('hex'),
-      assignedPersonId: unassignedPerson._id
+      assignedPersonId: unassignedPerson._id,
+      assignmentId: new mongoose.Types.ObjectId()
     });
     assert.equal((await request('/api/device/telemetry', 'POST', isolatedToken, {
       alerts: [{ type: 'fall', eventId: 'fall-without-recipients' }]
@@ -623,7 +628,30 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
     assert.equal(await Notification.countDocuments({ deviceId: isolatedDevice._id }), 0);
     assert.equal(await SystemActivity.countDocuments({ type: 'fall', deviceId: isolatedDevice._id }), 1);
 
-    const sosWithoutRecipient = { alerts: [{ type: 'sos', eventId: 'sos-0000000000000001' }] };
+    const legacySos = await request('/api/device/telemetry', 'POST', isolatedToken, {
+      alerts: [{ type: 'sos', eventId: 'sos-legacy' }]
+    });
+    assert.equal(legacySos.status, 409);
+    assert.equal((await legacySos.json()).code, 'SOS_PERSON_REQUIRED');
+    const partiallyBound = await request('/api/device/telemetry', 'POST', isolatedToken, {
+      alerts: [{ type: 'sos', eventId: 'sos-legacy', personId: String(unassignedPerson._id) }]
+    });
+    assert.equal(partiallyBound.status, 409);
+    assert.equal((await partiallyBound.json()).code, 'SOS_PERSON_REQUIRED');
+    const sosWithoutRecipient = {
+      alerts: [{
+        type: 'sos', eventId: 'sos-0000000000000001',
+        personId: String(unassignedPerson._id), assignmentId: String(isolatedDevice.assignmentId)
+      }]
+    };
+    await Device.updateOne({ _id: isolatedDevice._id }, { $unset: { assignmentId: 1 } });
+    const statusWithoutAssignment = await request('/api/device/status', 'GET', isolatedToken);
+    assert.equal(statusWithoutAssignment.status, 200);
+    assert.equal((await statusWithoutAssignment.json()).assignmentId, null);
+    const missingAssignment = await request('/api/device/telemetry', 'POST', isolatedToken, sosWithoutRecipient);
+    assert.equal(missingAssignment.status, 409);
+    assert.equal((await missingAssignment.json()).code, 'SOS_ASSIGNMENT_CHANGED');
+    await Device.updateOne({ _id: isolatedDevice._id }, { $set: { assignmentId: isolatedDevice.assignmentId } });
     const beforeGrant = await request('/api/device/telemetry', 'POST', isolatedToken, {
       alerts: [...sosWithoutRecipient.alerts, { type: 'fall', eventId: 'fall-mixed-no-recipient' }]
     });
@@ -655,13 +683,21 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       permissions: ['person:read', 'notification:read'],
       grantedBy: admin.id
     });
-    await Device.updateOne({ _id: isolatedDevice._id }, { assignedPersonId: newPerson._id });
+    await Device.updateOne({ _id: isolatedDevice._id }, {
+      assignedPersonId: newPerson._id, assignmentId: new mongoose.Types.ObjectId()
+    });
     const reassignedConflict = await request('/api/device/telemetry', 'POST', isolatedToken, sosWithoutRecipient);
     assert.equal(reassignedConflict.status, 409);
-    assert.equal((await reassignedConflict.json()).code, 'ALERT_EVENT_CONFLICT');
+    assert.equal((await reassignedConflict.json()).code, 'SOS_ASSIGNMENT_CHANGED');
     assert.equal(await Notification.countDocuments({
       userId: user.id, deviceId: isolatedDevice._id, type: 'sos'
     }), 1);
+    await Device.updateOne({ _id: isolatedDevice._id }, {
+      assignedPersonId: unassignedPerson._id, assignmentId: new mongoose.Types.ObjectId()
+    });
+    const returnedAssignment = await request('/api/device/telemetry', 'POST', isolatedToken, sosWithoutRecipient);
+    assert.equal(returnedAssignment.status, 409);
+    assert.equal((await returnedAssignment.json()).code, 'SOS_ASSIGNMENT_CHANGED');
 
     const sensorHistory = await request(`/api/sensors?personId=${personId}`, 'GET', userToken);
     assert.equal(sensorHistory.status, 200);

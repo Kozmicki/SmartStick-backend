@@ -9,7 +9,7 @@ const { permittedAlertRecipients } = require('../services/notification-recipient
 const { recordDeviceHeartbeat } = require('../services/device-heartbeat');
 const { alertActivityKey, recordSystemActivity } = require('../services/system-activity');
 const { requireDeviceAuth } = require('../middleware/device-auth');
-const { validText } = require('../utils/inputs');
+const { validId, validText } = require('../utils/inputs');
 
 const allowedFields = new Set(['location', 'batteryLevel', 'batterySource', 'firmwareVersion', 'sensors', 'alerts']);
 const DEVICE_ROUTE_PAGE_POINTS = 512;
@@ -61,8 +61,10 @@ function validAlerts(alerts) {
   const ids = new Set();
   return alerts.every((alert) => {
     if (!alert || typeof alert !== 'object' || Array.isArray(alert) ||
-        Object.keys(alert).some((key) => !['type', 'eventId'].includes(key)) ||
+        Object.keys(alert).some((key) => !['type', 'eventId', 'personId', 'assignmentId'].includes(key)) ||
         !['sos', 'fall'].includes(alert.type) ||
+        (alert.personId !== undefined && (alert.type !== 'sos' || !validId(alert.personId))) ||
+        (alert.assignmentId !== undefined && (alert.type !== 'sos' || !validId(alert.assignmentId))) ||
         typeof alert.eventId !== 'string' || !/^[A-Za-z0-9._:-]{1,100}$/.test(alert.eventId) ||
         ids.has(alert.eventId)) return false;
     ids.add(alert.eventId);
@@ -92,6 +94,8 @@ function createDeviceTelemetryRouter(realtime) {
     if (!device) return res.status(401).json({ poruka: 'Autentifikacija uređaja nije valjana.' });
     res.set('Cache-Control', 'no-store').json({
       status: device.status,
+      assignedPersonId: String(device.assignedPersonId),
+      assignmentId: device.assignmentId ? String(device.assignmentId) : null,
       batteryLevel: device.batteryLevel ?? null,
       batterySource: device.batterySource ?? null,
       lastSeen: device.lastSeen,
@@ -171,6 +175,17 @@ function createDeviceTelemetryRouter(realtime) {
         (body.sensors !== undefined && (!validSensors(body.sensors) || body.sensors.length < 1)) ||
         (body.alerts !== undefined && (!validAlerts(body.alerts) || body.alerts.length < 1))) {
       return res.status(400).json({ poruka: 'Telemetrija uređaja nije valjana.' });
+    }
+
+    for (const alert of body.alerts || []) {
+      if (alert.type !== 'sos') continue;
+      if (alert.personId === undefined || alert.assignmentId === undefined) {
+        return res.status(409).json({ code: 'SOS_PERSON_REQUIRED', poruka: 'Za SOS je potrebna potvrđena dodjela; događaj zadržite u uređaju.' });
+      }
+      if (alert.personId.toLowerCase() !== String(device.assignedPersonId) ||
+          !device.assignmentId || alert.assignmentId.toLowerCase() !== String(device.assignmentId)) {
+        return res.status(409).json({ code: 'SOS_ASSIGNMENT_CHANGED', poruka: 'Dodjela uređaja se promijenila; SOS zadržite u uređaju.' });
+      }
     }
 
     const receivedAt = new Date();

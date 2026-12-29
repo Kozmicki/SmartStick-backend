@@ -7,7 +7,8 @@ async function recordDeviceHeartbeat(device, updates = {}, timestamp = new Date(
       _id: device._id,
       tokenHash: device.tokenHash,
       isActive: true,
-      assignedPersonId: device.assignedPersonId
+      assignedPersonId: device.assignedPersonId,
+      assignmentId: device.assignmentId === undefined ? { $exists: false } : device.assignmentId
     },
     { $set: { status: 'online', lastSeen: timestamp, ...updates } },
     { returnDocument: 'before', runValidators: true }
