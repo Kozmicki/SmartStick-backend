@@ -31,6 +31,7 @@
 #include "pins.h"
 #include "telemetry/LatestLocation.h"
 #include "telemetry/NvsSosStorage.h"
+#include "telemetry/SensorSchedule.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -310,10 +311,12 @@ void loop() {
   static bool routeFetchAttempted = false;
   static bool pageAdvanceAttempted = false;
   static bool wasNetworkConnected = false;
-  static bool simulatedSensorsAttempted = false;
+  static bool sensorConfigAttempted = false;
   static bool sosSendAttempted = false;
   static unsigned long lastSosSendAt = 0;
-  static unsigned long lastSimulatedSensorsAt = 0;
+  static unsigned long lastSensorConfigAt = 0;
+  static smartstick::telemetry::SensorSchedule sensorSchedule(
+      smartstick::config::kSimulatedSensorsIntervalMs);
   static uint32_t lastSimulationRouteRevision = 0;
   static uint64_t lastNavigationFixAt = 0;
   static bool hasNavigationFix = false;
@@ -338,7 +341,8 @@ void loop() {
     backendConnected = false;
     navigationSignal.clear();
     backendCheckAttempted = false;
-    simulatedSensorsAttempted = false;
+    sensorSchedule.reset();
+    sensorConfigAttempted = false;
   } else if (!wasNetworkConnected) {
     backendCheckAttempted = false;
     routeFetchAttempted = false;
@@ -504,14 +508,31 @@ void loop() {
     navigationSignal.clear();
   }
 
-  if (backendConnected && !voiceTaskRunning &&
-      (!simulatedSensorsAttempted ||
-       now - lastSimulatedSensorsAt >= smartstick::config::kSimulatedSensorsIntervalMs)) {
-    simulatedSensorsAttempted = true;
-    lastSimulatedSensorsAt = now;
+  const uint32_t sensorNow = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+  if (backendConnected && !voiceTaskRunning && sensorSchedule.due(sensorNow)) {
+    sensorSchedule.recordAttempt(sensorNow);
     if (!backendClient.sendSimulatedSensors(gpsSimulationStarted)) {
       backendConnected = false;
       navigationSignal.clear();
+    }
+  }
+
+  const unsigned long sensorConfigNow =
+      static_cast<unsigned long>(esp_timer_get_time() / 1000);
+  if (backendConnected && !voiceTaskRunning &&
+      (!sensorConfigAttempted ||
+       sensorConfigNow - lastSensorConfigAt >= smartstick::config::kBackendCheckIntervalMs)) {
+    sensorConfigAttempted = true;
+    lastSensorConfigAt = sensorConfigNow;
+    uint32_t receivedIntervalMs = sensorSchedule.intervalMs();
+    if (backendClient.fetchSensorInterval(receivedIntervalMs)) {
+      if (receivedIntervalMs != sensorSchedule.intervalMs()) {
+        sensorSchedule.setIntervalMs(receivedIntervalMs);
+        smartstick::logging::info("Ažuriran je interval simuliranih senzora.");
+      }
+    } else {
+      smartstick::logging::warning(
+          "Zadržava se postojeći interval simuliranih senzora.");
     }
   }
 

@@ -12,6 +12,7 @@
 #include <memory>
 
 #include "config.h"
+#include "network/DeviceConfiguration.h"
 #include "network/PrivateIpv4.h"
 #include "network/SosResponse.h"
 #include "utils/Logger.h"
@@ -19,6 +20,7 @@
 namespace {
 
 const char kDeviceStatusPath[] = "/api/device/status";
+const char kDeviceConfigPath[] = "/api/device/config";
 const char kDeviceActiveRoutePath[] = "/api/device/navigation/active";
 const char kDeviceVoiceCommandPath[] = "/api/device/voice-command";
 const size_t kDeviceTokenLength = 43;
@@ -326,6 +328,35 @@ bool BackendClient::checkConnection(char* assignedPersonId, char* assignmentId) 
   }
   logging::warning(errorMessage);
   return false;
+}
+
+bool BackendClient::fetchSensorInterval(uint32_t& intervalMs) {
+  if (!configured_ || !networkManager_.isConnected()) {
+    logging::warning("Konfiguraciju senzora nije moguće dohvatiti bez mrežne veze.");
+    return false;
+  }
+  char response[1024];
+  size_t responseLength = 0;
+  int responseCode = 0;
+  if (!performDeviceRequest(
+          kDeviceConfigPath, HTTP_METHOD_GET, nullptr, nullptr, 0,
+          config::kBackendTimeoutMs, response, sizeof(response),
+          responseLength, responseCode)) {
+    logging::warning("Dohvat konfiguracije senzora nije uspio.");
+    return false;
+  }
+  if (responseCode != 200) {
+    char message[96];
+    std::snprintf(message, sizeof(message),
+                  "Konfiguracija senzora nije dohvaćena; HTTP rezultat: %d.", responseCode);
+    logging::warning(message);
+    return false;
+  }
+  if (!parseSensorInterval(response, responseLength, intervalMs)) {
+    logging::warning("Konfiguracija senzora nije valjana.");
+    return false;
+  }
+  return true;
 }
 
 bool BackendClient::fetchActiveRoute(navigation::RouteManager& routeManager, bool nextPage) {

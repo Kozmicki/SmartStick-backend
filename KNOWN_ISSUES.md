@@ -11,7 +11,7 @@ Stanje pregleda: 28. prosinca 2026. Sustav nije spreman za uporabu kao sigurnosn
 7. **Visoko – mrežna kompatibilnost:** Bluetooth PAN povezivanje testirano je samo s jednim iPhoneom, a internet preko PAN-a nije dokazan. Bluetooth uparivanje nije dokaz dostupnosti interneta.
 8. **Visoko – simulirani senzori i motori:** GPS, baterija, temperatura baterije, prepreke, mikrofon i zadani vibracijski izlazi ne predstavljaju stvarna mjerenja ili fizičko djelovanje. Nedostaje potvrda priključaka, napajanja i upravljačkih programa.
 9. **Srednje – vibracije:** snaga je fiksna, bez prilagodbe udaljenosti i zasebne histereze. Smjer motora, odziv, trajanje impulsa i lažni impulsi nisu potvrđeni u stvarnom kretanju. Poseban zadatak ne jamči pravodobnu novu navigacijsku informaciju ako je glavna petlja blokirana. Pogreška ili prekoračenje čekanja vibracija može isključiti navigacijske vibracije.
-10. **Srednje – podešavanje intervala:** firmware ne preuzima administratorski zadane intervale telemetrije iz `/api/device/config`.
+10. **Srednje – podešavanje intervala:** novi firmware primjenjuje interval simuliranih senzora, ali ne i opći interval telemetrije ni GPS interval; dohvat je sinkron i još nije ispitan na uređaju. Na grešku zadržava zadnji valjani interval do restarta.
 11. **Srednje – dugotrajni rad:** završni 15-minutni nadzor nije dovršen; dvije provjere nisu uspjele tijekom izmjena backenda. Potrebna je nova kontrolirana provjera bez ometanja i test stvarnog prekida napajanja.
 12. **Srednje – sigurnosna i privatnosna obrada:** pravila čuvanja lokacija, oporavka, vanjskog obavještavanja i potpune revizije nisu završena. Dnevnik aktivnosti pohranjuje minimalne podatke, ali nije transakcijski audit.
 

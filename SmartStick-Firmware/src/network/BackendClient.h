@@ -18,6 +18,7 @@ class BackendClient {
 
   bool begin();
   bool checkConnection(char* assignedPersonId, char* assignmentId);
+  bool fetchSensorInterval(uint32_t& intervalMs);
   bool fetchActiveRoute(navigation::RouteManager& routeManager, bool nextPage = false);
   bool sendLocation(const gps::GpsFix& fix);
   telemetry::SosDelivery sendSos(const char* eventId, const char* personId, const char* assignmentId);
