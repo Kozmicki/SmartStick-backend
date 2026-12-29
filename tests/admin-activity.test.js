@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 
-test('prikaz aktivnosti obrađuje praznu stranicu, stranice, grešku i osvježavanje', async () => {
+test('prikaz aktivnosti i upozorenja o nepotvrđenoj dodjeli', async () => {
   const elements = new Map();
   const handlers = {};
   class Element {
@@ -31,6 +31,7 @@ test('prikaz aktivnosti obrađuje praznu stranicu, stranice, grešku i osvježav
   const requests = [];
   const context = vm.createContext({
     document,
+    Node: Element,
     window: {
       location: { hash: '', assign() {} },
       addEventListener() {},
@@ -85,4 +86,20 @@ test('prikaz aktivnosti obrađuje praznu stranicu, stranice, grešku i osvježav
   document.hidden = true;
   await interval();
   assert.equal(requests.length, count + 2);
+
+  vm.runInContext(`directory.persons = [{ _id: 'p1', name: 'Ana', surname: 'Ivić' }]`, context);
+  context.renderRows('links', [
+    { _id: 'd1', deviceId: 'stari', assignedPersonId: 'p1', isActive: true },
+    { _id: 'd2', deviceId: 'novi', assignedPersonId: 'p1', assignmentId: 'a1', isActive: true },
+    { _id: 'd3', deviceId: 'slobodan', isActive: true },
+    { _id: 'd4', deviceId: 'nedostupan', assignedPersonId: 'p2', isActive: false }
+  ], 3);
+  const links = document.querySelector('#links-body').children;
+  const personCell = (row) => row.children[1].children[0];
+  assert.match(personCell(links[0]).children[1].textContent, /Dodjela nije potvrđena za SOS/);
+  assert.equal(personCell(links[1]).children.length, 1);
+  assert.equal(personCell(links[2]).children[0].textContent, 'Nije povezan');
+  assert.equal(personCell(links[2]).children.length, 1);
+  assert.equal(personCell(links[3]).children[0].textContent, 'Osoba nije dostupna');
+  assert.match(personCell(links[3]).children[1].textContent, /Dodjela nije potvrđena za SOS/);
 });

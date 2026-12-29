@@ -150,7 +150,12 @@ function renderRows(key, data, columns) {
       const person = directory.persons.find((entry) => entry._id === item.assignedPersonId);
       const actions = node('div', undefined, 'row-actions');
       if (item.assignedPersonId && item.isActive) actions.append(actionButton('Odspoji', 'unlink-device', item._id, true));
-      values = [item.deviceId, person ? `${person.name} ${person.surname}` : 'Nije povezan', actions];
+      const personCell = node('div');
+      personCell.append(node('div', person ? `${person.name} ${person.surname}` : item.assignedPersonId ? 'Osoba nije dostupna' : 'Nije povezan'));
+      if (item.assignedPersonId && !item.assignmentId) {
+        personCell.append(node('small', 'Dodjela nije potvrđena za SOS. Provjerite osobu i ponovno spremite povezivanje.', 'assignment-warning'));
+      }
+      values = [item.deviceId, personCell, actions];
     } else {
       const user = directory.users.find((entry) => entry.id === item.userId);
       const person = directory.persons.find((entry) => entry._id === item.personId);
