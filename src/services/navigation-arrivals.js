@@ -7,10 +7,17 @@ const { validPoint } = require('./navigation-providers');
 const { permittedAlertRecipients } = require('./notification-recipients');
 
 const ARRIVAL_RADIUS_METERS = 50;
+const MAX_ARRIVAL_LOCATION_AGE_MS = 30_000;
 const DEPARTURE_DISTANCE_METERS = 20;
 const ROUTE_CORRIDOR_METERS = 40;
 const EARTH_RADIUS_METERS = 6371000;
 const FIRMWARE_COORDINATE_ROUNDING_TOLERANCE = 0.000000051;
+
+function freshArrivalTimestamp(timestamp, now) {
+  if (!(timestamp instanceof Date)) return false;
+  const age = now.getTime() - timestamp.getTime();
+  return Number.isFinite(age) && age >= 0 && age <= MAX_ARRIVAL_LOCATION_AGE_MS;
+}
 
 function distanceMeters(from, to) {
   const fromLatitude = from.latitude * Math.PI / 180;
@@ -132,6 +139,7 @@ async function checkNavigationArrivals(location, realtime, sessionId) {
   }
 
   const now = new Date();
+  if (location.source !== 'simulation' && !freshArrivalTimestamp(location.timestamp, now)) return 0;
   const sessions = await NavigationSession.find({
     ...(sessionId ? { _id: sessionId } : {}),
     personId: location.personId,
@@ -242,6 +250,7 @@ module.exports = {
   ARRIVAL_RADIUS_METERS,
   DEPARTURE_DISTANCE_METERS,
   ROUTE_CORRIDOR_METERS,
+  freshArrivalTimestamp,
   checkNavigationArrivals,
   checkNavigationDepartures
 };

@@ -312,11 +312,28 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       userId: user.id, deviceId: device._id, sourceEventId: `navigation-departure:${deviceArrivalSession._id}`
     }), 1);
 
+    const beforeMissingTimestamp = new Date();
+    const missingTimestamp = await request('/api/device/telemetry', 'POST', deviceToken, {
+      location: { ...deviceArrivalDestination, accuracy: 5 }
+    });
+    assert.equal(missingTimestamp.status, 200);
+    assert.equal((await missingTimestamp.json()).locationReceived, true);
+    const storedWithoutTimestamp = await Location.findOne({
+      deviceId: device._id, ...deviceArrivalDestination, accuracy: 5
+    });
+    assert.ok(storedWithoutTimestamp.timestamp >= beforeMissingTimestamp);
+    assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'planned');
+    assert.equal(await Notification.countDocuments({
+      userId: user.id, deviceId: device._id, sourceEventId: `navigation-arrival:${deviceArrivalSession._id}`
+    }), 0);
+
     for (const location of [
-      deviceArrivalDestination,
-      { ...deviceArrivalDestination, accuracy: 50.001 },
+      { ...deviceArrivalDestination, timestamp: new Date().toISOString() },
+      { ...deviceArrivalDestination, accuracy: 50.001, timestamp: new Date().toISOString() },
       { latitude: deviceArrivalDestination.latitude - 0.00036,
-        longitude: deviceArrivalDestination.longitude, accuracy: 15 }
+        longitude: deviceArrivalDestination.longitude, accuracy: 15, timestamp: new Date().toISOString() },
+      { ...deviceArrivalDestination, accuracy: 5, timestamp: new Date(Date.now() - 31_000).toISOString() },
+      { ...deviceArrivalDestination, accuracy: 5, timestamp: new Date(Date.now() + 30_000).toISOString() }
     ]) {
       assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, { location })).status, 200);
       assert.equal((await NavigationSession.findById(deviceArrivalSession._id)).status, 'planned');
@@ -324,13 +341,13 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
         userId: user.id, deviceId: device._id, sourceEventId: `navigation-arrival:${deviceArrivalSession._id}`
       }), 0);
     }
-
     const arrivalAlertEvent = nextEvent(caregiver, 'alert:new');
     const arrivalLocationEvent = nextEvent(caregiver, 'location:update');
     const accurateArrival = {
       latitude: deviceArrivalDestination.latitude - 0.00036,
       longitude: deviceArrivalDestination.longitude,
-      accuracy: 5
+      accuracy: 5,
+      timestamp: new Date().toISOString()
     };
     const arrived = await request('/api/device/telemetry', 'POST', deviceToken, {
       location: accurateArrival
@@ -361,7 +378,7 @@ test('telemetrija uređaja, dopuštene realtime sobe i SOS/pad obavijesti', {
       }
     });
     assert.equal((await request('/api/device/telemetry', 'POST', deviceToken, {
-      location: { ...deviceArrivalDestination, accuracy: 50 }
+      location: { ...deviceArrivalDestination, accuracy: 50, timestamp: new Date().toISOString() }
     })).status, 200);
     assert.equal((await NavigationSession.findById(boundarySession._id)).status, 'finished');
     assert.equal(await Notification.countDocuments({

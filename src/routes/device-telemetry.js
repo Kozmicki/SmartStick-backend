@@ -218,7 +218,10 @@ function createDeviceTelemetryRouter(realtime) {
         }
       } else {
         await checkNavigationDepartures(location, realtime);
-        await checkNavigationArrivals(location, realtime);
+        const arrivalLocation = body.location.timestamp === undefined
+          ? { ...location.toObject(), timestamp: undefined }
+          : location;
+        await checkNavigationArrivals(arrivalLocation, realtime);
       }
     }
 

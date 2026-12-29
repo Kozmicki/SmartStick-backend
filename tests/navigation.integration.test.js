@@ -15,6 +15,16 @@ const Location = require('../src/models/location');
 const Notification = require('../src/models/notification');
 const { NavigationSession, RETENTION_MS } = require('../src/models/navigation-session');
 const { validRoute } = require('../src/services/navigation-providers');
+const { freshArrivalTimestamp } = require('../src/services/navigation-arrivals');
+
+test('za dolazak prihvaća samo vrijeme GPS očitanja do 30 sekundi starosti', () => {
+  const now = new Date('2026-01-01T12:00:30.000Z');
+  assert.equal(freshArrivalTimestamp(new Date('2026-01-01T12:00:00.000Z'), now), true);
+  assert.equal(freshArrivalTimestamp(new Date('2026-01-01T11:59:59.999Z'), now), false);
+  assert.equal(freshArrivalTimestamp(new Date('2026-01-01T12:00:30.001Z'), now), false);
+  assert.equal(freshArrivalTimestamp(new Date('invalid'), now), false);
+  assert.equal(freshArrivalTimestamp(undefined, now), false);
+});
 
 function makeVoiceWav() {
   const dataLength = 3200;
@@ -399,6 +409,7 @@ test('navigacijske ovlasti, izolacija sesija, istek i lokalni servisi', {
         accuracy: 5,
         speed: 0,
         heading: 0,
+        timestamp: new Date().toISOString(),
         source: 'device'
       }
     });
