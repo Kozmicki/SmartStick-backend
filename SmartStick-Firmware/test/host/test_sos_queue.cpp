@@ -1,5 +1,6 @@
 #include "telemetry/SosQueue.h"
 #include "telemetry/SosQueueDiagnostics.h"
+#include "telemetry/SosRetrySchedule.h"
 #include "network/BackendCheckSchedule.h"
 
 #include <cassert>
@@ -171,6 +172,8 @@ int main() {
   assert(reassigned.setPerson(personB, assignmentB));
   assert(reassigned.headState() == SosHeadState::AssignmentMismatch);
   const size_t beforeBlocked = sender.ids.size();
+  assert(!sosRetryDue(reassigned.headState(), 6000, 1000, 5000, true));
+  assert(!sosRetryDue(reassigned.headState(), 6000, 1000, 5000, false));
   const SosSendResult locallyBlocked = reassigned.send(true, sender);
   assert(locallyBlocked == SosSendResult::AssignmentMismatch);
   assert(sender.ids.size() == beforeBlocked);
@@ -185,6 +188,9 @@ int main() {
   assert(reassignedRestart.setPerson(personA, assignmentB));
   assert(reassignedRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
   assert(reassignedRestart.setPerson(personA, assignmentA));
+  assert(sosRetryDue(reassignedRestart.headState(), 6000, 1000, 5000, true));
+  assert(!sosRetryDue(reassignedRestart.headState(), 5999, 1000, 5000, true));
+  assert(sosRetryDue(reassignedRestart.headState(), 1001, 1000, 5000, false));
   sender.result = SosDelivery::AssignmentMismatch;
   const SosQueueData beforeServerMismatch = reassignedStorage.data;
   const size_t beforeServerAttempt = sender.ids.size();
@@ -207,6 +213,7 @@ int main() {
   assert(unbound.setPerson(personA, assignmentA));
   assert(unbound.send(true, sender) == SosSendResult::Unbound);
   assert(unbound.count() == 1);
+  assert(!sosRetryDue(unbound.headState(), 6000, 1000, 5000, false));
   backendCheckAttempted = true;
   smartstick::network::updateBackendCheckAfterSos(SosSendResult::Unbound, backendCheckAttempted);
   assert(!smartstick::network::backendCheckDue(6000, 1000, 30000, backendCheckAttempted));
@@ -226,6 +233,7 @@ int main() {
   assert(cleared.clearPerson());
   assert(std::memcmp(&originalEvent, &clearedStorage.data.events[0], sizeof(originalEvent)) == 0);
   assert(cleared.headState() == SosHeadState::Unconfirmed);
+  assert(!sosRetryDue(cleared.headState(), 6000, 1000, 5000, false));
   const size_t beforeClearBlocked = sender.ids.size();
   const SosSendResult noConfirmedAssignment = cleared.send(true, sender);
   assert(noConfirmedAssignment == SosSendResult::AssignmentMismatch);
@@ -319,6 +327,42 @@ int main() {
   assert(unknownQueue.enqueue() == SosEnqueueResult::SavedUnbound);
   unknownDiagnostics.report(unknownQueue, logger);
   assert(logger.warnings.back().find("nema potvrđenu dodjelu") != std::string::npos);
+
+  assert(!sosRetryDue(SosHeadState::Unavailable, 6000, 1000, 5000, false));
+  assert(!sosRetryDue(SosHeadState::Empty, 6000, 1000, 5000, false));
+  assert(!sosRetryDue(SosHeadState::Pending, 3998, UINT32_MAX - 1000U, 5000, true));
+  assert(sosRetryDue(SosHeadState::Pending, 3999, UINT32_MAX - 1000U, 5000, true));
+
+  FakeStorage retryStorage;
+  FakeSender retrySender;
+  retrySender.result = SosDelivery::NoRecipients;
+  SosQueue<FakeStorage> retryQueue(retryStorage);
+  assert(retryQueue.begin());
+  assert(retryQueue.setPerson(personA, assignmentA));
+  assert(retryQueue.enqueue() == SosEnqueueResult::Saved);
+  assert(retryQueue.setPerson(personB, assignmentB));
+  bool retryAttempted = false;
+  uint32_t lastRetryAt = 0;
+  auto retry = [&](uint32_t now) {
+    if (sosRetryDue(retryQueue.headState(), now, lastRetryAt, 5000, retryAttempted)) {
+      retryAttempted = true;
+      lastRetryAt = now;
+      assert(retryQueue.send(true, retrySender) == SosSendResult::NoRecipients);
+    }
+  };
+  retry(1000);
+  retry(6000);
+  assert(!retryAttempted && retrySender.ids.empty() && retryQueue.count() == 1);
+  assert(retryQueue.setPerson(personA, assignmentA));
+  retry(6001);
+  assert(retryQueue.setPerson(personB, assignmentB));
+  retry(8000);
+  assert(retryQueue.setPerson(personA, assignmentA));
+  retry(11000);
+  assert(retrySender.ids.size() == 1 && retryQueue.count() == 1);
+  retry(11001);
+  assert(retrySender.ids.size() == 2 && retrySender.ids[0] == retrySender.ids[1]);
+  assert(retryQueue.count() == 1);
 
   std::cout << "Host test trajnog SOS reda je prošao.\n";
 }

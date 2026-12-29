@@ -34,6 +34,7 @@
 #include "telemetry/NvsSosStorage.h"
 #include "telemetry/SensorSchedule.h"
 #include "telemetry/SosQueueDiagnostics.h"
+#include "telemetry/SosRetrySchedule.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -485,9 +486,11 @@ void loop() {
   reportSosQueue();
   const unsigned long sosNow =
       static_cast<unsigned long>(esp_timer_get_time() / 1000);
-  if (sosQueue.ready() && sosQueue.count() > 0 && backendConnected &&
-      !voiceTaskRunning && (!sosSendAttempted ||
-      sosNow - lastSosSendAt >= smartstick::config::kSosRetryIntervalMs)) {
+  if (backendConnected && !voiceTaskRunning &&
+      smartstick::telemetry::sosRetryDue(
+          sosQueue.headState(), static_cast<uint32_t>(sosNow),
+          static_cast<uint32_t>(lastSosSendAt),
+          smartstick::config::kSosRetryIntervalMs, sosSendAttempted)) {
     sosSendAttempted = true;
     lastSosSendAt = sosNow;
     const smartstick::telemetry::SosSendResult sosResult =
@@ -496,14 +499,6 @@ void loop() {
     if (sosResult == smartstick::telemetry::SosSendResult::SendFailed) {
       backendConnected = false;
       navigationSignal.clear();
-    } else if (sosResult == smartstick::telemetry::SosSendResult::AssignmentMismatch ||
-               sosResult == smartstick::telemetry::SosSendResult::ServerAssignmentMismatch) {
-      smartstick::logging::warning(
-          sosQueue.headState() == smartstick::telemetry::SosHeadState::Unconfirmed
-              ? "Trenutačna SOS dodjela nije potvrđena; događaj ostaje u redu."
-              : "SOS pripada prethodnoj dodjeli; događaj ostaje u redu.");
-    } else if (sosResult == smartstick::telemetry::SosSendResult::Unbound) {
-      smartstick::logging::warning("SOS nema potvrđenu osobu; događaj ostaje u redu.");
     } else if (sosResult == smartstick::telemetry::SosSendResult::StorageFailed) {
       smartstick::logging::error(
           "SOS red nije moguće spremiti; slanje je zaustavljeno do ponovnog pokretanja.");

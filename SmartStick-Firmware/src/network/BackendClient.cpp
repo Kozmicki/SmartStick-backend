@@ -608,7 +608,7 @@ telemetry::SosDelivery BackendClient::sendSos(
       const bool changed = code != nullptr && std::strcmp(code, "SOS_ASSIGNMENT_CHANGED") == 0;
       cJSON_Delete(document);
       if (changed) {
-        logging::warning("Dodjela uređaja se promijenila; SOS ostaje u redu.");
+        logging::warning("Poslužitelj nije potvrdio SOS dodjelu; događaj ostaje u redu.");
         return telemetry::SosDelivery::AssignmentMismatch;
       }
     }
