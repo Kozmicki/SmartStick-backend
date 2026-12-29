@@ -349,6 +349,8 @@ SOS se veže uz posljednju potvrđenu osobu i jedinstveni ID pojedine dodjele iz
 
 Ako uspješan HTTP status nema valjane identifikatore dodjele, firmware uklanja samo spremljenu potvrdu dodjele, a ne događaje. Vezani događaji ostaju blokirani dok se ponovno ne potvrdi njihova ista dodjela; novi događaji ostaju nevezani i ne vežu se naknadno. Ako spremanje promjene u NVS ne uspije, SOS red se zaustavlja do ponovnog pokretanja. Kad odgovora poslužitelja uopće nema, zadržava se zadnja potvrđena dodjela za izvanmrežni rad; ona ne dokazuje tko fizički koristi uređaj.
 
+Novi firmware pri prvom očitanju i promjeni broja ili lokalnog stanja reda ispisuje dijagnostičku poruku na serijski priključak. Razlikuje prazan i nedostupan red, nevezani događaj, nepotvrđenu ili promijenjenu dodjelu te događaj koji čeka potvrdu; dodatno upozorava kad je red pun. Taj sažetak ne ispisuje identifikatore osobe, dodjele ni događaja. Drugi serijski zapisi i dalje mogu sadržavati osjetljive podatke. Sažetak ne potvrđuje vezu, postojanje skrbnika ni dostavu; prethodna upozorenja o neuspješnom slanju i dalje se mogu ponavljati. To nije korisniku vidljivo upozorenje niti alat za administratorsko razrješenje. Dijagnostika nije učitana ni ispitana na uređaju.
+
 Najprije ažurirati backend, zatim firmware: ažurirani backend odbija stari SOS bez ID-a, a novi firmware sa starim backendom nema potvrdu dodjele. SOS nije dostupan tijekom prijelaza. Ako je uređaj fizički predan drugoj osobi bez promjene dodjele ili prije nego što uređaj sazna za nju, sustav ne može sam otkriti tko ga koristi. Zahtjev prihvaćen neposredno prije promjene može završiti obradu nakon promjene.
 
 Host provjere, iz direktorija `SmartStick-Firmware/`:

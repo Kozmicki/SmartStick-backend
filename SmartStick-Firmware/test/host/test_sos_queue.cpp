@@ -1,4 +1,5 @@
 #include "telemetry/SosQueue.h"
+#include "telemetry/SosQueueDiagnostics.h"
 
 #include <cassert>
 #include <cstring>
@@ -45,14 +46,26 @@ struct FakeSender {
   }
 };
 
+struct FakeLogger {
+  std::vector<std::string> errors;
+  std::vector<std::string> warnings;
+  std::vector<std::string> infos;
+
+  void error(const char* message) { errors.emplace_back(message); }
+  void warning(const char* message) { warnings.emplace_back(message); }
+  void info(const char* message) { infos.emplace_back(message); }
+};
+
 }
 
 int main() {
   FakeStorage storage;
   FakeSender sender;
   SosQueue<FakeStorage> queue(storage);
+  assert(queue.headState() == SosHeadState::Unavailable);
   assert(queue.begin());
   assert(queue.count() == 0);
+  assert(queue.headState() == SosHeadState::Empty);
   assert(queue.send(true, sender) == SosSendResult::NothingToSend);
   const char personA[] = "0123456789abcdef01234567";
   const char personB[] = "fedcba9876543210fedcba98";
@@ -61,6 +74,7 @@ int main() {
   assert(queue.setPerson(personA, assignmentA));
   assert(queue.enqueue() == SosEnqueueResult::Saved);
   assert(queue.enqueue() == SosEnqueueResult::Saved);
+  assert(queue.headState() == SosHeadState::Pending);
   assert(queue.send(false, sender) == SosSendResult::NothingToSend);
   assert(sender.ids.empty());
 
@@ -70,6 +84,7 @@ int main() {
   sender.result = SosDelivery::NoRecipients;
   assert(afterRestart.send(true, sender) == SosSendResult::NoRecipients);
   assert(afterRestart.count() == 2);
+  assert(afterRestart.headState() == SosHeadState::Pending);
   sender.result = SosDelivery::Failed;
   assert(afterRestart.send(true, sender) == SosSendResult::SendFailed);
   assert(afterRestart.count() == 2);
@@ -94,6 +109,7 @@ int main() {
   assert(afterRestart.send(true, sender) == SosSendResult::StorageFailed);
   const std::string retried = sender.ids.back();
   assert(!afterRestart.ready());
+  assert(afterRestart.headState() == SosHeadState::Unavailable);
   assert(afterRestart.enqueue() == SosEnqueueResult::Unavailable);
   assert(afterRestart.send(true, sender) == SosSendResult::StorageFailed);
   storage.failSave = false;
@@ -152,6 +168,7 @@ int main() {
   assert(reassigned.setPerson(personA, assignmentA));
   assert(reassigned.enqueue() == SosEnqueueResult::Saved);
   assert(reassigned.setPerson(personB, assignmentB));
+  assert(reassigned.headState() == SosHeadState::AssignmentMismatch);
   const size_t beforeBlocked = sender.ids.size();
   assert(reassigned.send(true, sender) == SosSendResult::AssignmentMismatch);
   assert(sender.ids.size() == beforeBlocked);
@@ -172,6 +189,7 @@ int main() {
   SosQueue<FakeStorage> unbound(unboundStorage);
   assert(unbound.begin());
   assert(unbound.enqueue() == SosEnqueueResult::SavedUnbound);
+  assert(unbound.headState() == SosHeadState::Unbound);
   assert(unbound.setPerson(personA, assignmentA));
   assert(unbound.send(true, sender) == SosSendResult::Unbound);
   assert(unbound.count() == 1);
@@ -188,6 +206,7 @@ int main() {
   const SosEvent originalEvent = clearedStorage.data.events[0];
   assert(cleared.clearPerson());
   assert(std::memcmp(&originalEvent, &clearedStorage.data.events[0], sizeof(originalEvent)) == 0);
+  assert(cleared.headState() == SosHeadState::Unconfirmed);
   const size_t beforeClearBlocked = sender.ids.size();
   assert(cleared.send(true, sender) == SosSendResult::AssignmentMismatch);
   assert(sender.ids.size() == beforeClearBlocked);
@@ -198,8 +217,10 @@ int main() {
   assert(afterClearRestart.send(true, sender) == SosSendResult::AssignmentMismatch);
   assert(sender.ids.size() == beforeClearBlocked);
   assert(afterClearRestart.setPerson(personA, assignmentA));
+  assert(afterClearRestart.headState() == SosHeadState::Pending);
   assert(afterClearRestart.send(true, sender) == SosSendResult::Sent);
   assert(sender.ids.back() == "sos-0000000000000001");
+  assert(afterClearRestart.headState() == SosHeadState::Unbound);
   assert(afterClearRestart.send(true, sender) == SosSendResult::Unbound);
   assert(afterClearRestart.count() == 1);
 
@@ -215,6 +236,66 @@ int main() {
   assert(!clearFailure.ready());
   assert(clearFailure.send(true, sender) == SosSendResult::StorageFailed);
   assert(clearFailure.enqueue() == SosEnqueueResult::Unavailable);
+
+  FakeStorage diagnosticStorage;
+  SosQueue<FakeStorage> diagnosticQueue(diagnosticStorage);
+  SosQueueDiagnostics diagnostics;
+  FakeLogger logger;
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.errors.size() == 1);
+  assert(logger.errors.back().find("broj događaja nije pouzdan") != std::string::npos);
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.errors.size() == 1);
+  assert(diagnosticQueue.begin());
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.infos.size() == 1);
+  assert(logger.infos.back().find("spremnost SOS-a nije potvrđena") != std::string::npos);
+  assert(diagnosticQueue.setPerson(personA, assignmentA));
+  assert(diagnosticQueue.enqueue() == SosEnqueueResult::Saved);
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.warnings.back().find("1 događaj;") != std::string::npos);
+  assert(logger.warnings.back().find("isporuka nije potvrđena") != std::string::npos);
+  assert(logger.warnings.back().find(personA) == std::string::npos);
+  assert(logger.warnings.back().find(assignmentA) == std::string::npos);
+  const size_t warningsBeforeRepeat = logger.warnings.size();
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.warnings.size() == warningsBeforeRepeat);
+  assert(diagnosticQueue.clearPerson());
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.warnings.back().find("trenutačna dodjela nije potvrđena") != std::string::npos);
+  assert(diagnosticQueue.setPerson(personB, assignmentB));
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.warnings.back().find("pripada drugoj dodjeli") != std::string::npos);
+  const size_t attemptsBeforeReport = sender.ids.size();
+  for (size_t index = 1; index < kMaxPendingSosEvents; ++index) {
+    assert(diagnosticQueue.enqueue() == SosEnqueueResult::Saved);
+  }
+  const SosQueueData beforeReport = diagnosticStorage.data;
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.warnings.back().find("16 događaja") != std::string::npos);
+  assert(logger.errors.back().find("red je pun") != std::string::npos);
+  const size_t errorsWhenFull = logger.errors.size();
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.errors.size() == errorsWhenFull);
+  assert(diagnosticQueue.count() == kMaxPendingSosEvents);
+  assert(std::memcmp(&beforeReport, &diagnosticStorage.data, sizeof(beforeReport)) == 0);
+  assert(sender.ids.size() == attemptsBeforeReport);
+  assert(logger.warnings.back().find(personA) == std::string::npos);
+  assert(logger.warnings.back().find(personB) == std::string::npos);
+  assert(logger.warnings.back().find(assignmentB) == std::string::npos);
+  diagnosticStorage.failSave = true;
+  assert(!diagnosticQueue.clearPerson());
+  diagnostics.report(diagnosticQueue, logger);
+  assert(logger.errors.back().find("broj događaja nije pouzdan") != std::string::npos);
+  assert(logger.errors.back().find("16") == std::string::npos);
+
+  FakeStorage unknownStorage;
+  SosQueue<FakeStorage> unknownQueue(unknownStorage);
+  SosQueueDiagnostics unknownDiagnostics;
+  assert(unknownQueue.begin());
+  assert(unknownQueue.enqueue() == SosEnqueueResult::SavedUnbound);
+  unknownDiagnostics.report(unknownQueue, logger);
+  assert(logger.warnings.back().find("nema potvrđenu dodjelu") != std::string::npos);
 
   std::cout << "Host test trajnog SOS reda je prošao.\n";
 }

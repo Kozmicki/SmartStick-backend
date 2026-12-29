@@ -43,6 +43,7 @@ enum class SosStorageLoad { Loaded, Legacy, Missing, Error };
 enum class SosEnqueueResult { Saved, SavedUnbound, Full, Unavailable, IdExhausted };
 enum class SosDelivery { Stored, NoRecipients, AssignmentMismatch, Failed };
 enum class SosSendResult { NothingToSend, Sent, NoRecipients, Unbound, AssignmentMismatch, SendFailed, StorageFailed };
+enum class SosHeadState { Unavailable, Empty, Unbound, Unconfirmed, AssignmentMismatch, Pending };
 
 template <typename Storage>
 class SosQueue {
@@ -83,6 +84,19 @@ class SosQueue {
 
   bool ready() const { return ready_; }
   size_t count() const { return data_.count; }
+
+  SosHeadState headState() const {
+    if (!ready_) return SosHeadState::Unavailable;
+    if (data_.count == 0) return SosHeadState::Empty;
+    const SosEvent& event = data_.events[0];
+    if (event.personId[0] == '\0') return SosHeadState::Unbound;
+    if (data_.lastPersonId[0] == '\0') return SosHeadState::Unconfirmed;
+    if (std::strcmp(event.personId, data_.lastPersonId) != 0 ||
+        std::strcmp(event.assignmentId, data_.lastAssignmentId) != 0) {
+      return SosHeadState::AssignmentMismatch;
+    }
+    return SosHeadState::Pending;
+  }
 
   bool setPerson(const char* personId, const char* assignmentId) {
     if (!ready_ || !validSosPersonId(personId) || !validSosPersonId(assignmentId)) return false;
@@ -142,12 +156,12 @@ class SosQueue {
   SosSendResult send(bool online, Sender& sender) {
     if (!ready_) return SosSendResult::StorageFailed;
     if (!online || data_.count == 0) return SosSendResult::NothingToSend;
-    const SosEvent& event = data_.events[0];
-    if (event.personId[0] == '\0') return SosSendResult::Unbound;
-    if (std::strcmp(event.personId, data_.lastPersonId) != 0 ||
-        std::strcmp(event.assignmentId, data_.lastAssignmentId) != 0) {
+    const SosHeadState state = headState();
+    if (state == SosHeadState::Unbound) return SosSendResult::Unbound;
+    if (state == SosHeadState::Unconfirmed || state == SosHeadState::AssignmentMismatch) {
       return SosSendResult::AssignmentMismatch;
     }
+    const SosEvent& event = data_.events[0];
 
     const char hex[] = "0123456789abcdef";
     char eventId[4 + 2 * kSosIdBytes + 1] = "sos-";

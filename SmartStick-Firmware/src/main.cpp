@@ -32,6 +32,7 @@
 #include "telemetry/LatestLocation.h"
 #include "telemetry/NvsSosStorage.h"
 #include "telemetry/SensorSchedule.h"
+#include "telemetry/SosQueueDiagnostics.h"
 #include "utils/Logger.h"
 
 namespace {
@@ -202,6 +203,17 @@ void microphoneRecordingTask(void*) {
   }
   voiceTaskRunning = false;
   vTaskDelete(nullptr);
+}
+
+void reportSosQueue() {
+  struct Logger {
+    void error(const char* message) { smartstick::logging::error(message); }
+    void warning(const char* message) { smartstick::logging::warning(message); }
+    void info(const char* message) { smartstick::logging::info(message); }
+  };
+  static smartstick::telemetry::SosQueueDiagnostics diagnostics;
+  Logger logger;
+  diagnostics.report(sosQueue, logger);
 }
 }
 
@@ -469,6 +481,7 @@ void loop() {
     }
   }
 
+  reportSosQueue();
   const unsigned long sosNow =
       static_cast<unsigned long>(esp_timer_get_time() / 1000);
   if (sosQueue.ready() && sosQueue.count() > 0 && backendConnected &&
@@ -483,7 +496,10 @@ void loop() {
       navigationSignal.clear();
     } else if (sosResult == smartstick::telemetry::SosSendResult::AssignmentMismatch) {
       backendCheckAttempted = false;
-      smartstick::logging::warning("SOS pripada prethodnoj dodjeli; događaj ostaje u redu.");
+      smartstick::logging::warning(
+          sosQueue.headState() == smartstick::telemetry::SosHeadState::Unconfirmed
+              ? "Trenutačna SOS dodjela nije potvrđena; događaj ostaje u redu."
+              : "SOS pripada prethodnoj dodjeli; događaj ostaje u redu.");
     } else if (sosResult == smartstick::telemetry::SosSendResult::Unbound) {
       smartstick::logging::warning("SOS nema potvrđenu osobu; događaj ostaje u redu.");
     } else if (sosResult == smartstick::telemetry::SosSendResult::StorageFailed) {
@@ -491,6 +507,8 @@ void loop() {
           "SOS red nije moguće spremiti; slanje je zaustavljeno do ponovnog pokretanja.");
     }
   }
+
+  reportSosQueue();
 
   smartstick::gps::GpsFix sentFix = {};
   const smartstick::telemetry::SendResult locationResult = latestLocation.send(
